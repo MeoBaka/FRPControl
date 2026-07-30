@@ -9,6 +9,8 @@ import { ASSIGN_ACTIONS, ASSIGN_LABELS } from '../services/access.service.js';
 import * as runtime from '../runtime.js';
 import * as ssl from '../services/ssl.service.js';
 import * as certs from '../services/cert.service.js';
+import * as blacklist from '../services/blacklist.service.js';
+import { cacheStats, applyWarmSettings } from '../services/cache.service.js';
 
 // ---------------- Users ----------------
 export async function listUsers(req, res, next) {
@@ -220,7 +222,7 @@ export async function listApiErrors(req, res, next) {
 // ---------------- Settings ----------------
 export async function getSettings(req, res) {
   const s = settings.getSettings();
-  res.json({ settings: s, listen: runtime.getListenInfo(), sslStatus: ssl.sslStatus(s) });
+  res.json({ settings: s, listen: runtime.getListenInfo(), sslStatus: ssl.sslStatus(s), cache: cacheStats() });
 }
 export async function updateSettings(req, res, next) {
   try {
@@ -241,6 +243,9 @@ export async function updateSettings(req, res, next) {
 
     if (listenerChanged) await runtime.checkListen(desired); // KIỂM TRA port/cert TRƯỚC — lỗi thì không lưu
     settings.commitSettings(nextS);
+    blacklist.ensureData(); // vừa bật firewall/API mà chưa có blacklist -> tải nền ngay
+    blacklist.rescheduleAutoUpdate(); // giờ tự cập nhật mới có hiệu lực ngay (không cần restart)
+    applyWarmSettings(); // bật/tắt/đổi chu kỳ giữ ấm có hiệu lực ngay
 
     if (listenerChanged) {
       // Chuyển listener SAU khi đã trả response (đã checkListen nên gần như chắc chắn thành công).

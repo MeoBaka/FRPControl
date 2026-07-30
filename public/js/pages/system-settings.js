@@ -6,7 +6,7 @@ Pages['system/settings'] = {
   async render(root) {
     const F = Fmt;
     const canUpdate = Store.can('settings.update');
-    const { settings, listen, sslStatus } = await API.getSettings();
+    const { settings, listen, sslStatus, cache } = await API.getSettings();
     const sslStatusLine = (() => {
       if (!sslStatus || !sslStatus.expiresAt) return '';
       const exp = new Date(sslStatus.expiresAt);
@@ -95,6 +95,57 @@ Pages['system/settings'] = {
           </div>
         </div>`)}
 
+        ${UI.card('Firewall (IP blacklist)', `<div class="p-5 space-y-4">
+          <div class="space-y-3">
+            ${checkbox('Bật Firewall — CHẶN IP xấu truy cập panel', 'firewallEnabled', settings.firewallEnabled, 'Request tới panel từ IP trong blacklist bị chặn/đếm. Localhost luôn bỏ qua (chống tự khóa).')}
+            ${checkbox('Bật Firewall API — chia sẻ tra cứu IP (KHÔNG chặn panel)', 'firewallApiEnabled', settings.firewallApiEnabled, 'Cho dịch vụ ngoài gọi <span class="font-mono">/api/fw/check</span> bằng API key. Độc lập với việc chặn panel — bật riêng cái này nếu chỉ muốn dùng API.')}
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-zinc-800 pt-4">
+            <div>
+              <label class="block text-xs text-zinc-400 mb-1">Chế độ chặn panel</label>
+              <select name="firewallMode" ${canUpdate ? '' : 'disabled'} class="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none">
+                <option value="block" ${settings.firewallMode !== 'monitor' ? 'selected' : ''}>Chặn (trả 403)</option>
+                <option value="monitor" ${settings.firewallMode === 'monitor' ? 'selected' : ''}>Giám sát (không chặn, chỉ đếm)</option>
+              </select>
+              <p class="text-[11px] text-zinc-500 mt-1">Chỉ áp dụng khi bật <b>chặn panel</b>. Dùng <b>Giám sát</b> để thử trước.</p>
+            </div>
+            <div>
+              <label class="block text-xs text-zinc-400 mb-1">Giờ tự cập nhật (hàng ngày)</label>
+              <input name="firewallUpdateTime" type="time" value="${F.escapeHtml(settings.firewallUpdateTime || '00:00')}" ${canUpdate ? '' : 'disabled'} class="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none" />
+              <div class="mt-2">${checkbox('Bật tự cập nhật hàng ngày', 'firewallAutoUpdate', settings.firewallAutoUpdate, 'Tự tải lại nguồn + build lại nhị phân vào giờ trên (khi firewall hoặc API bật). Theo giờ máy chủ.')}</div>
+            </div>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs text-zinc-400 mb-1">Nguồn blacklist (mỗi dòng 1 URL)</label>
+            <textarea name="firewallSources" rows="4" spellcheck="false" placeholder="https://raw.githubusercontent.com/bitwire-it/ipblocklist/main/inbound.txt&#10;https://…/vpn-list.txt&#10;https://…/abuse.txt" ${canUpdate ? '' : 'disabled'} class="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm font-mono focus:border-brand-500 focus:outline-none">${F.escapeHtml((settings.firewallSources && settings.firewallSources.length ? settings.firewallSources : [settings.firewallSourceUrl]).filter(Boolean).join('\n'))}</textarea>
+            <p class="text-[11px] text-zinc-500 mt-1">Thêm nhiều nguồn VPN/abuse — mỗi dòng 1 URL (file text, mỗi dòng 1 IP hoặc CIDR). Tất cả được <b>tải rồi gộp</b>, dải trùng tự khử. Nguồn nào tải lỗi sẽ bị bỏ qua, không làm hỏng cả blacklist. Tối đa 30 nguồn.</p>
+          </div>
+          <p class="text-[11px] text-zinc-500">Blacklist chỉ được tải/cập nhật khi bật <b>ít nhất một</b> trong hai công tắc trên. Quản lý & tra cứu ở <b>System → Firewall</b>.</p>
+        </div>`)}
+
+        ${(() => {
+          const c = cache || {};
+          const redisLine = (!c.l2Enabled || c.l2Mode === 'off')
+            ? '<span class="text-zinc-400">Tắt</span> <span class="text-zinc-600">· chỉ dùng cache L1 (in-process)</span>'
+            : `${c.l2Ready ? '<span class="text-emerald-400">● đã kết nối</span>' : '<span class="text-amber-400">○ chưa kết nối — đang tạm dùng L1</span>'} <span class="text-zinc-500">· ${c.l2Mode === 'embedded' ? `Nhúng, Node tự dựng${c.l2Hosting ? ' (tiến trình này đang HOST)' : ' (nối cổng chung)'}` : 'Redis ngoài'} · <span class="font-mono text-xs">${F.escapeHtml(c.l2Endpoint || '')}</span></span>`;
+          return UI.card('Cache &amp; Redis', `<div class="p-5 text-sm space-y-3">
+            <div class="space-y-1.5">
+              <div><span class="text-zinc-500 inline-block w-36">Redis (L2)</span> ${redisLine} <span class="text-[10px] text-zinc-600">(chỉ đọc — .env)</span></div>
+              <div><span class="text-zinc-500 inline-block w-36">Cache L1</span> <span class="text-emerald-400">● luôn bật</span> <span class="text-zinc-500">· ${F.escapeHtml(String(c.l1Size ?? 0))} key trong RAM</span></div>
+            </div>
+            <div class="border-t border-zinc-800 pt-3 space-y-3">
+              ${checkbox('Giữ ấm nền (keep-warm)', 'cacheWarm', settings.cacheWarm, 'Poll nền các instance vừa xem để trang load tức thì. <b>Đánh đổi:</b> sinh request đều đặn tới frps/frpc kể cả khi không ai load lại. Bình thường cache + singleflight đã đủ — chỉ bật khi lưu lượng load cao liên tục.')}
+              <div id="warm-opts" class="${settings.cacheWarm ? '' : 'hidden'} grid grid-cols-1 sm:grid-cols-3 gap-4 pl-6">
+                ${field('Chu kỳ (giây)', 'cacheWarmIntervalSec', settings.cacheWarmIntervalSec, { type: 'number', hint: 'Nên < 10 (TTL cache) để không nguội.' })}
+                ${field('Cửa sổ nóng (phút)', 'cacheWarmWindowMin', settings.cacheWarmWindowMin, { type: 'number', hint: 'Giữ ấm bao lâu sau lần xem cuối.' })}
+                ${field('Đồng thời tối đa', 'cacheWarmConcurrency', settings.cacheWarmConcurrency, { type: 'number', hint: 'Số upstream song song mỗi vòng.' })}
+              </div>
+              ${c.warmEnabled ? `<p class="text-[11px] text-zinc-500 pl-6">Đang giữ ấm <b>${F.escapeHtml(String(c.warmCount ?? 0))}</b> instance.</p>` : ''}
+            </div>
+            <p class="text-[11px] text-zinc-500 pt-1 leading-relaxed border-t border-zinc-800 mt-1">Bật Redis qua <span class="font-mono">.env</span>: <span class="font-mono">REDIS_EMBEDDED=1</span> (Node tự dựng, không cần cài) hoặc <span class="font-mono">REDIS_URL=redis://…</span> (Redis ngoài); đổi xong phải <b>khởi động lại</b>. Giữ ấm đổi tại đây <b>có hiệu lực ngay</b>.</p>
+          </div>`);
+        })()}
+
         <div id="settings-error" class="hidden rounded-lg px-3 py-2 text-sm bg-red-900/40 border border-red-700 text-red-200"></div>
         ${canUpdate ? `<div>${UI.btn('Lưu cấu hình', { variant: 'primary', attrs: 'id="settings-save"' })}</div>` : '<p class="text-xs text-zinc-500">Bạn không có quyền sửa cấu hình.</p>'}
       </form>
@@ -107,6 +158,9 @@ Pages['system/settings'] = {
     });
     formEl.querySelector('[name=sslMode]')?.addEventListener('change', (e) => {
       root.querySelector('#acme-opts').classList.toggle('hidden', e.target.value !== 'acme');
+    });
+    formEl.querySelector('[name=cacheWarm]')?.addEventListener('change', (e) => {
+      root.querySelector('#warm-opts').classList.toggle('hidden', !e.target.checked);
     });
 
     if (!canUpdate) return;
@@ -136,6 +190,16 @@ Pages['system/settings'] = {
         strongPassword: f.strongPassword.checked,
         panelDomain: f.panelDomain.value.trim(),
         securityEntrance: f.securityEntrance.value.trim(),
+        firewallEnabled: f.firewallEnabled.checked,
+        firewallApiEnabled: f.firewallApiEnabled.checked,
+        firewallMode: f.firewallMode.value,
+        firewallAutoUpdate: f.firewallAutoUpdate.checked,
+        firewallUpdateTime: f.firewallUpdateTime.value,
+        firewallSources: f.firewallSources.value.split(/[\r\n]+/).map((u) => u.trim()).filter(Boolean),
+        cacheWarm: f.cacheWarm.checked,
+        cacheWarmIntervalSec: Number(f.cacheWarmIntervalSec.value),
+        cacheWarmWindowMin: Number(f.cacheWarmWindowMin.value),
+        cacheWarmConcurrency: Number(f.cacheWarmConcurrency.value),
       };
       try {
         const res = await API.updateSettings(payload);

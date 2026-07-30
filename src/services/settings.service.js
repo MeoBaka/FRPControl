@@ -31,7 +31,39 @@ const DEFAULTS = {
   strongPassword: false,      // bắt buộc mật khẩu mạnh (>=8, hoa/thường/số/ký tự đặc biệt)
   panelDomain: '',            // chỉ cho truy cập panel qua domain này ('' = mọi host)
   securityEntrance: '',       // path bí mật để vào panel ('' = tắt), vd /f5bce1a2
+
+  // ---- Firewall / IP blacklist ----
+  // 2 công tắc ĐỘC LẬP (đều cần blacklist data — data được duy trì nếu BẤT KỲ cái nào bật):
+  firewallEnabled: false,     // CHẶN panel: request từ IP blacklist bị 403/đếm
+  firewallApiEnabled: false,  // API tra cứu công khai /api/fw/* (chia sẻ) — không liên quan chặn panel
+  firewallMode: 'block',      // (chỉ khi firewallEnabled) 'block' = 403 | 'monitor' = chỉ đếm
+  firewallSourceUrl: 'https://raw.githubusercontent.com/bitwire-it/ipblocklist/main/inbound.txt', // (cũ) nguồn đơn — giữ tương thích
+  firewallSources: [],        // NHIỀU nguồn (mỗi phần tử 1 URL text IP/CIDR). Rỗng = dùng firewallSourceUrl. Tải hết rồi GỘP.
+  firewallAutoUpdate: true,   // tự tải nguồn + build lại mỗi ngày (khi firewall/API bật)
+  firewallUpdateTime: '00:00', // GIỜ chạy tự cập nhật hàng ngày (HH:MM, giờ máy chủ)
+
+  // ---- Cache: giữ ấm nền (keep-warm) ----
+  // MẶC ĐỊNH TẮT: frontend không tự refresh nên giữ ấm sinh request đều đặn kể cả khi ngồi yên;
+  // cache + singleflight đã đủ chặn phép nhân theo user. Chỉ bật khi có lưu lượng load cao liên tục.
+  cacheWarm: false,            // bật job giữ ấm (poll nền instance vừa xem)
+  cacheWarmIntervalSec: 8,     // chu kỳ làm mới (giây) — nên < TTL cache (10s)
+  cacheWarmWindowMin: 3,       // instance còn "nóng" bao lâu sau lần xem (phút)
+  cacheWarmConcurrency: 6,     // tối đa upstream đồng thời mỗi vòng
 };
+
+const MAX_FW_SOURCES = 30;   // trần số nguồn blacklist (chống lạm dụng / tải quá lâu)
+
+/**
+ * Danh sách nguồn blacklist HIỆU LỰC (đã chuẩn hóa, khử trùng).
+ * Ưu tiên mảng firewallSources; rỗng thì lùi về firewallSourceUrl đơn (tương thích cũ).
+ */
+export function firewallSourceList(s = getSettings()) {
+  const arr = Array.isArray(s.firewallSources) ? s.firewallSources : [];
+  const list = [...new Set(arr.map((u) => String(u).trim()).filter(Boolean))];
+  if (list.length) return list;
+  const single = String(s.firewallSourceUrl || '').trim();
+  return single ? [single] : [DEFAULTS.firewallSourceUrl];
+}
 
 let cache = null;
 
@@ -91,6 +123,39 @@ export function previewSettings(patch) {
   if (patch.strongPassword !== undefined) next.strongPassword = bool(patch.strongPassword);
   if (patch.panelDomain !== undefined) next.panelDomain = normalizeDomain(patch.panelDomain);
   if (patch.securityEntrance !== undefined) next.securityEntrance = normalizeEntrance(patch.securityEntrance);
+
+  if (patch.firewallEnabled !== undefined) next.firewallEnabled = bool(patch.firewallEnabled);
+  if (patch.firewallApiEnabled !== undefined) next.firewallApiEnabled = bool(patch.firewallApiEnabled);
+  if (patch.firewallMode !== undefined) next.firewallMode = patch.firewallMode === 'monitor' ? 'monitor' : 'block';
+  if (patch.firewallSourceUrl !== undefined) {
+    const u = String(patch.firewallSourceUrl).trim();
+    if (u && !/^https?:\/\//i.test(u)) { const e = new Error('Firewall source URL phải bắt đầu bằng http(s)://'); e.status = 400; throw e; }
+    next.firewallSourceUrl = u || DEFAULTS.firewallSourceUrl;
+  }
+  if (patch.firewallSources !== undefined) {
+    // Chấp nhận mảng HOẶC chuỗi nhiều dòng (textarea) -> mảng URL đã chuẩn hóa.
+    let list = patch.firewallSources;
+    if (typeof list === 'string') list = list.split(/[\r\n]+/);
+    if (!Array.isArray(list)) list = [];
+    list = [...new Set(list.map((u) => String(u).trim()).filter(Boolean))];
+    for (const u of list) {
+      if (!/^https?:\/\//i.test(u)) { const e = new Error(`Nguồn blacklist phải bắt đầu bằng http(s)://: "${u}"`); e.status = 400; throw e; }
+    }
+    if (list.length > MAX_FW_SOURCES) { const e = new Error(`Tối đa ${MAX_FW_SOURCES} nguồn blacklist.`); e.status = 400; throw e; }
+    next.firewallSources = list;
+  }
+  if (patch.firewallAutoUpdate !== undefined) next.firewallAutoUpdate = bool(patch.firewallAutoUpdate);
+  if (patch.firewallUpdateTime !== undefined) {
+    const t = String(patch.firewallUpdateTime).trim();
+    const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) { const e = new Error('Giờ tự cập nhật phải dạng HH:MM (00:00–23:59).'); e.status = 400; throw e; }
+    next.firewallUpdateTime = `${m[1].padStart(2, '0')}:${m[2]}`;
+  }
+
+  if (patch.cacheWarm !== undefined) next.cacheWarm = bool(patch.cacheWarm);
+  if (patch.cacheWarmIntervalSec !== undefined) next.cacheWarmIntervalSec = Math.min(300, Math.max(2, Number(patch.cacheWarmIntervalSec) || DEFAULTS.cacheWarmIntervalSec));
+  if (patch.cacheWarmWindowMin !== undefined) next.cacheWarmWindowMin = Math.min(120, Math.max(1, Number(patch.cacheWarmWindowMin) || DEFAULTS.cacheWarmWindowMin));
+  if (patch.cacheWarmConcurrency !== undefined) next.cacheWarmConcurrency = Math.min(64, Math.max(1, Number(patch.cacheWarmConcurrency) || DEFAULTS.cacheWarmConcurrency));
 
   if (next.panelSSL) {
     // Bật SSL bắt buộc có Server IP + Port (cert tự tạo gắn theo IP; panel có địa chỉ rõ ràng).

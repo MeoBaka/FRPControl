@@ -2,6 +2,42 @@ import * as storage from '../services/storage.service.js';
 import * as frps from '../services/frps.service.js';
 import * as frpc from '../services/frpc.service.js';
 import { canInstanceAction } from '../services/access.service.js';
+import { getCached, invalidate, keepWarm } from '../services/cache.service.js';
+
+// Cache overview theo instance: chặn gọi lại Admin API của frps/frpc khi re-render / đổi qua lại
+// provider / tải nhiều provider cùng lúc. TTL ngắn để dữ liệu vẫn "gần real-time".
+const OVERVIEW_TTL_MS = 10000;
+export const overviewCacheKey = (id) => `overview:${id}`;
+const clientsCacheKey = (id) => `clients:${id}`;
+const storeCacheKey = (id) => `store:${id}`;
+/** Bỏ mọi cache của 1 instance (overview + clients + store) khi dữ liệu đổi. */
+function invalidateInstance(id) {
+  invalidate(overviewCacheKey(id));
+  invalidate(storeCacheKey(id));
+}
+
+/** Producer GIỮ ẤM: tự nạp lại instance theo id mỗi vòng nền (dùng secret hiện tại). Ném lỗi khi
+ *  instance đã tắt/xóa -> cache.service tự bỏ key khỏi diện giữ ấm. */
+function warmProducerFor(id) {
+  return async () => {
+    const inst = await storage.getInstanceWithSecret(id);
+    if (!inst || inst.enabled === false) throw new Error('instance tắt/không tồn tại');
+    return inst.role === 'frps' ? frps.getOverview(inst) : frpc.getOverview(inst);
+  };
+}
+
+/** getOverview có cache (chỉ cache khi THÀNH CÔNG — lỗi/không kết nối không cache để còn hồi phục).
+ *  Đồng thời "chạm" giữ ấm: instance vừa được xem -> nền tự làm mới, lần vào sau đọc thẳng cache. */
+function cachedOverview(instance, fresh) {
+  const key = overviewCacheKey(instance.id);
+  keepWarm(key, warmProducerFor(instance.id), OVERVIEW_TTL_MS);
+  return getCached(
+    key,
+    OVERVIEW_TTL_MS,
+    () => (instance.role === 'frps' ? frps.getOverview(instance) : frpc.getOverview(instance)),
+    { fresh },
+  );
+}
 
 async function loadInstance(req, res) {
   const instance = await storage.getInstanceWithSecret(req.params.id);
@@ -24,10 +60,7 @@ export async function overview(req, res, next) {
     });
   }
   try {
-    const data =
-      instance.role === 'frps'
-        ? await frps.getOverview(instance)
-        : await frpc.getOverview(instance);
+    const data = await cachedOverview(instance, req.query.fresh === '1');
     res.json({
       instance: { id: instance.id, name: instance.name, role: instance.role, baseUrl: instance.baseUrl },
       ...data,
@@ -57,10 +90,8 @@ export async function overviewAll(req, res, next) {
         }
         const instance = await storage.getInstanceWithSecret(meta.id);
         try {
-          const data =
-            instance.role === 'frps'
-              ? await frps.getOverview(instance)
-              : await frpc.getOverview(instance);
+          // Dùng CHUNG cache key với /overview -> dashboard và trang Proxies không gọi frps trùng.
+          const data = await cachedOverview(instance, req.query.fresh === '1');
           return { id: meta.id, name: meta.name, role: meta.role, group: meta.group, baseUrl: meta.baseUrl, reachable: true, summary: data.summary };
         } catch (err) {
           return {
@@ -122,6 +153,7 @@ export async function reload(req, res, next) {
   }
   try {
     await frpc.reload(instance);
+    invalidateInstance(instance.id); // reload đổi trạng thái proxy -> bỏ cache
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -158,6 +190,26 @@ export async function proxyTraffic(req, res, next) {
   }
 }
 
+/** [frps · fork] Đọc cấu hình firewall native của frps. */
+export async function providerFirewall(req, res, next) {
+  const instance = await loadFrps(req, res);
+  if (!instance) return;
+  try { res.json(await frps.getFirewall(instance)); }
+  catch (err) { next(err); }
+}
+
+/** [frps · fork] Ghi cấu hình firewall native của frps. */
+export async function putProviderFirewall(req, res, next) {
+  const instance = await loadFrps(req, res);
+  if (!instance) return;
+  try {
+    const body = req.body || {};
+    const rules = Array.isArray(body.rules) ? body.rules.length : 0;
+    req._auditDetail = `firewall frps: ${body.enabled ? 'bật' : 'tắt'}, default=${body.default}, ${rules} rule, provider=${body.provider?.mode || 'off'}`;
+    res.json(await frps.putFirewall(instance, body));
+  } catch (err) { next(err); }
+}
+
 // ==================== FRPS: Clients ====================
 
 async function loadFrps(req, res) {
@@ -170,12 +222,15 @@ async function loadFrps(req, res) {
   return instance;
 }
 
-/** [frps] Danh sách client kết nối. */
+/** [frps] Danh sách client kết nối (có cache — chặn gọi lại frps khi nhiều user / all-mode). */
 export async function providerClients(req, res, next) {
   const instance = await loadFrps(req, res);
   if (!instance) return;
   try {
-    const clients = await frps.getClients(instance);
+    const clients = await getCached(
+      clientsCacheKey(instance.id), OVERVIEW_TTL_MS,
+      () => frps.getClients(instance), { fresh: req.query.fresh === '1' },
+    );
     res.json({ clients: Array.isArray(clients) ? clients : [] });
   } catch (err) {
     next(err);
@@ -206,6 +261,7 @@ export async function clearOffline(req, res, next) {
   if (!instance) return;
   try {
     const result = await frps.clearOfflineProxies(instance);
+    invalidateInstance(instance.id); // danh sách proxy đổi -> overview cũ hết đúng
     res.json({ ok: true, result });
   } catch (err) {
     next(err);
@@ -225,12 +281,15 @@ async function loadFrpc(req, res) {
   return instance;
 }
 
-/** [frpc] Toàn bộ store: { enabled, proxies, visitors }. */
+/** [frpc] Toàn bộ store: { enabled, proxies, visitors } (có cache). */
 export async function store(req, res, next) {
   const instance = await loadFrpc(req, res);
   if (!instance) return;
   try {
-    res.json(await frpc.getStore(instance));
+    res.json(await getCached(
+      storeCacheKey(instance.id), OVERVIEW_TTL_MS,
+      () => frpc.getStore(instance), { fresh: req.query.fresh === '1' },
+    ));
   } catch (err) {
     next(err);
   }
@@ -284,7 +343,9 @@ export async function createStoreProxy(req, res, next) {
   const instance = await loadFrpc(req, res);
   if (!instance) return;
   try {
-    res.status(201).json(await frpc.createStoreProxy(instance, req.body || {}));
+    const out = await frpc.createStoreProxy(instance, req.body || {});
+    invalidateInstance(instance.id);
+    res.status(201).json(out);
   } catch (err) {
     next(err);
   }
@@ -294,7 +355,9 @@ export async function updateStoreProxy(req, res, next) {
   const instance = await loadFrpc(req, res);
   if (!instance) return;
   try {
-    res.json(await frpc.updateStoreProxy(instance, req.params.name, req.body || {}));
+    const out = await frpc.updateStoreProxy(instance, req.params.name, req.body || {});
+    invalidateInstance(instance.id);
+    res.json(out);
   } catch (err) {
     next(err);
   }
@@ -305,6 +368,7 @@ export async function deleteStoreProxy(req, res, next) {
   if (!instance) return;
   try {
     await frpc.deleteStoreProxy(instance, req.params.name);
+    invalidateInstance(instance.id);
     res.json({ ok: true, deleted: req.params.name });
   } catch (err) {
     next(err);
@@ -337,7 +401,9 @@ export async function createStoreVisitor(req, res, next) {
   const instance = await loadFrpc(req, res);
   if (!instance) return;
   try {
-    res.status(201).json(await frpc.createStoreVisitor(instance, req.body || {}));
+    const out = await frpc.createStoreVisitor(instance, req.body || {});
+    invalidateInstance(instance.id);
+    res.status(201).json(out);
   } catch (err) {
     next(err);
   }
@@ -347,7 +413,9 @@ export async function updateStoreVisitor(req, res, next) {
   const instance = await loadFrpc(req, res);
   if (!instance) return;
   try {
-    res.json(await frpc.updateStoreVisitor(instance, req.params.name, req.body || {}));
+    const out = await frpc.updateStoreVisitor(instance, req.params.name, req.body || {});
+    invalidateInstance(instance.id);
+    res.json(out);
   } catch (err) {
     next(err);
   }
@@ -358,6 +426,7 @@ export async function deleteStoreVisitor(req, res, next) {
   if (!instance) return;
   try {
     await frpc.deleteStoreVisitor(instance, req.params.name);
+    invalidateInstance(instance.id);
     res.json({ ok: true, deleted: req.params.name });
   } catch (err) {
     next(err);

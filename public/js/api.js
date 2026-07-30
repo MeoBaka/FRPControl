@@ -84,6 +84,18 @@ window.API = (() => {
     getSettings: () => request('GET', '/system/settings'),
     updateSettings: (p) => request('PUT', '/system/settings', p),
 
+    // System — Firewall
+    firewallStats: () => request('GET', '/system/firewall/stats'),
+    firewallCheck: (ips) => request('POST', '/system/firewall/check', { ips }),
+    firewallRefresh: () => request('POST', '/system/firewall/refresh'),
+    firewallKeys: () => request('GET', '/system/firewall/keys'),
+    firewallCreateKey: (name, canAdd) => request('POST', '/system/firewall/keys', { name, canAdd }),
+    firewallUpdateKey: (id, p) => request('PUT', `/system/firewall/keys/${id}`, p),
+    firewallDeleteKey: (id) => request('DELETE', `/system/firewall/keys/${id}`),
+    firewallListCustom: () => request('GET', '/system/firewall/custom'),
+    firewallAddBlock: (p) => request('POST', '/system/firewall/custom', p),
+    firewallRemoveBlock: (ip) => request('DELETE', `/system/firewall/custom?ip=${encodeURIComponent(ip)}`),
+
     // Instances (provider = frps, node = frpc)
     listInstances: () => request('GET', '/instances'),
     getInstance: (id) => request('GET', `/instances/${id}`),
@@ -93,15 +105,17 @@ window.API = (() => {
     testAdhoc: (p) => request('POST', '/instances/test', p),
     testSaved: (id) => request('POST', `/instances/${id}/test`),
 
-    // Monitor chung
-    overviewAll: () => request('GET', '/monitor/overview'),
-    overview: (id) => request('GET', `/monitor/${id}/overview`),
+    // Monitor chung. fresh=true -> bỏ qua cache server (nút Refresh), buộc gọi lại frps/frpc.
+    overviewAll: (fresh) => request('GET', `/monitor/overview${fresh ? '?fresh=1' : ''}`),
+    overview: (id, fresh) => request('GET', `/monitor/${id}/overview${fresh ? '?fresh=1' : ''}`),
 
     // Provider (frps)
-    clients: (id) => request('GET', `/monitor/${id}/clients`),
+    clients: (id, fresh) => request('GET', `/monitor/${id}/clients${fresh ? '?fresh=1' : ''}`),
     client: (id, key) => request('GET', `/monitor/${id}/clients/${encodeURIComponent(key)}`),
     clearOffline: (id) => request('DELETE', `/monitor/${id}/proxies/offline`),
     traffic: (id, name) => request('GET', `/monitor/${id}/traffic/${encodeURIComponent(name)}`),
+    providerFirewall: (id) => request('GET', `/monitor/${id}/firewall`),
+    putProviderFirewall: (id, body) => request('PUT', `/monitor/${id}/firewall`, body),
 
     // Node (frpc) — config file tổng
     getConfig: (id) => request('GET', `/monitor/${id}/config`),
@@ -114,7 +128,7 @@ window.API = (() => {
     visitorConfig: (id, name) => request('GET', `/monitor/${id}/visitor/${encodeURIComponent(name)}/config`),
 
     // Node — Store
-    getStore: (id) => request('GET', `/monitor/${id}/store`),
+    getStore: (id, fresh) => request('GET', `/monitor/${id}/store${fresh ? '?fresh=1' : ''}`),
     listStoreProxies: (id) => request('GET', `/monitor/${id}/store/proxies`),
     getStoreProxy: (id, name) => request('GET', `/monitor/${id}/store/proxies/${encodeURIComponent(name)}`),
     createStoreProxy: (id, def) => request('POST', `/monitor/${id}/store/proxies`, def),

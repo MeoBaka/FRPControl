@@ -95,7 +95,8 @@ window.UI = (() => {
       danger: 'border border-red-800 text-red-400 hover:bg-red-900/30',
     };
     const sizes = { sm: 'text-xs px-2.5 py-1.5', md: 'text-sm px-3 py-2' };
-    return `<button class="rounded-lg transition ${variants[variant]} ${sizes[size]}" ${attrs}>${label}</button>`;
+    // type="button" mặc định: nút trong <form> KHÔNG submit kiểu GET (chống lộ field lên URL).
+    return `<button type="button" class="rounded-lg transition ${variants[variant]} ${sizes[size]}" ${attrs}>${label}</button>`;
   }
 
   // ---------------- Selector provider/node (top toolbar) ----------------
@@ -145,7 +146,7 @@ window.UI = (() => {
   // paginatedTable(mount, { headers, rows: string[] (<tr>), pageSize, emptyText })
   // Chỉ tbody được render lại khi đổi trang -> đăng ký sự kiện hàng bằng delegation trên `mount`.
   const PAGE_SIZES = [10, 20, 50, 100, 200];
-  function paginatedTable(mount, { headers, rows, pageSize, emptyText = 'Không có dữ liệu.', emptyHtml = '' }) {
+  function paginatedTable(mount, { headers, rows, pageSize, emptyText = 'Không có dữ liệu.', emptyHtml = '', onRender }) {
     // Trống + có note giải thích -> hiện hẳn note thay cho bảng rỗng.
     if (!rows.length && emptyHtml) { mount.innerHTML = emptyHtml; return; }
     // Ghi nhớ số dòng/trang trong localStorage để không mất khi F5 hoặc khi lọc lại.
@@ -197,6 +198,7 @@ window.UI = (() => {
       mount.querySelector('[data-pt-page]').textContent = `Trang ${st.page}/${pages}`;
       prevBtn.disabled = st.page <= 1;
       nextBtn.disabled = st.page >= pages;
+      if (onRender) onRender(bodyEl); // hook: khôi phục checkbox bulk sau khi đổi trang
     }
 
     mount.querySelector('[data-pt-size]').addEventListener('change', (e) => {
@@ -207,6 +209,88 @@ window.UI = (() => {
     prevBtn.addEventListener('click', () => { if (st.page > 1) { st.page--; render(); } });
     nextBtn.addEventListener('click', () => { st.page++; render(); });
     render();
+  }
+
+  // ---------------- Bulk action (chọn nhiều dòng) ----------------
+  /** Chạy fn cho từng id (song song), toast tổng kết thành/bại. */
+  async function bulkRun(ids, fn, label = 'Xử lý') {
+    const res = await Promise.allSettled(ids.map((id) => fn(id)));
+    const ok = res.filter((r) => r.status === 'fulfilled').length;
+    const fail = res.length - ok;
+    toast(fail ? `${label}: ${ok} thành công, ${fail} lỗi.` : `${label}: ${ok} mục.`, fail ? 'error' : 'success');
+  }
+
+  /**
+   * Bulk select cho bảng phân trang. Lựa chọn theo id, GIỮ nguyên khi đổi trang.
+   *   const bulk = UI.bulkSelect({ actions: [{label, variant, confirm(n), run(ids)}], onDone });
+   *   headers: [bulk.th(), ...]        row: `<tr>${bulk.td(id)}...</tr>`
+   *   UI.paginatedTable(tbl, { ..., onRender: () => bulk.sync() });
+   *   bulk.attach(tbl, barEl);
+   */
+  function bulkSelect({ actions = [], onDone } = {}) {
+    const sel = new Set();
+    let tableEl = null;
+    let barEl = null;
+    const CB = 'rounded bg-zinc-800 border-zinc-700 cursor-pointer';
+
+    const th = () => ({ label: `<input type="checkbox" data-bulk-all class="${CB}" title="Chọn tất cả trang này" />` });
+    const td = (id) => `<td class="px-3 py-2"><input type="checkbox" data-bulk="${escapeHtml(String(id))}" class="${CB}" /></td>`;
+    const pageIds = () => [...tableEl.querySelectorAll('[data-bulk]')].map((c) => c.dataset.bulk);
+
+    // Thanh hành động NỔI (position:fixed) ở đáy màn hình — cố ý KHÔNG nằm trong luồng bố cục:
+    // thanh cũ chèn phía trên bảng làm cả bảng tụt xuống ngay khi tick ô đầu tiên, ô thứ 2 nhảy
+    // chỗ nên rất khó tick nhanh. Fixed => bảng đứng yên tuyệt đối, hàng không xê dịch một pixel.
+    // z-40: dưới modal (z-50) và toast (z-[60]).
+    function renderBar() {
+      if (!barEl) return;
+      if (!sel.size) { barEl.innerHTML = ''; barEl.classList.add('hidden'); return; }
+      barEl.classList.remove('hidden'); // div cha cao 0 (con là fixed) -> không đẩy bảng
+      barEl.innerHTML = `<div class="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-brand-500/40 bg-zinc-900/95 backdrop-blur px-4 py-2.5 shadow-2xl shadow-black/60 max-w-[calc(100vw-2rem)]">
+        <span class="text-sm text-zinc-200 whitespace-nowrap">Đã chọn <b class="text-brand-400">${sel.size}</b></span>
+        <span class="w-px h-5 bg-zinc-700 mx-1"></span>
+        ${actions.map((a, i) => btn(a.label, { size: 'sm', variant: a.variant, attrs: `data-bulk-act="${i}"` })).join(' ')}
+        ${btn('Bỏ chọn', { size: 'sm', attrs: 'data-bulk-clear' })}
+      </div>`;
+    }
+    function sync() {
+      if (!tableEl) return;
+      tableEl.querySelectorAll('[data-bulk]').forEach((c) => { c.checked = sel.has(c.dataset.bulk); });
+      const all = tableEl.querySelector('[data-bulk-all]');
+      if (all) {
+        const ids = pageIds();
+        const every = ids.length > 0 && ids.every((i) => sel.has(i));
+        all.checked = every;
+        all.indeterminate = !every && ids.some((i) => sel.has(i));
+      }
+      renderBar();
+    }
+    function attach(table, bar) {
+      tableEl = table; barEl = bar;
+      table.addEventListener('change', (e) => {
+        const all = e.target.closest('[data-bulk-all]');
+        if (all) {
+          const ids = pageIds();
+          ids.forEach((i) => (all.checked ? sel.add(i) : sel.delete(i)));
+          sync(); return;
+        }
+        const cb = e.target.closest('[data-bulk]');
+        if (cb) { if (cb.checked) sel.add(cb.dataset.bulk); else sel.delete(cb.dataset.bulk); sync(); }
+      });
+      bar.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-bulk-clear]')) { sel.clear(); sync(); return; }
+        const el = e.target.closest('[data-bulk-act]');
+        if (!el) return;
+        const act = actions[Number(el.dataset.bulkAct)];
+        const ids = [...sel];
+        if (!ids.length) return;
+        if (act.confirm && !confirm(act.confirm(ids.length))) return;
+        bar.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        try { await act.run(ids); sel.clear(); if (onDone) onDone(); }
+        catch (err) { toast('Lỗi: ' + err.message, 'error'); sync(); }
+      });
+      sync();
+    }
+    return { sel, th, td, attach, sync };
   }
 
   // ---------------- Form thêm/sửa instance (provider/node) ----------------
@@ -248,7 +332,7 @@ window.UI = (() => {
               <option value="extended" ${inst?.frpVariant !== 'standard' ? 'selected' : ''}>Meobaka fork — đầy đủ type mới (xudp, tcp+udp, stcp+sudp, xtcp+xudp)</option>
               <option value="standard" ${inst?.frpVariant === 'standard' ? 'selected' : ''}>frp chuẩn / cũ — chỉ type gốc</option>
             </select>
-            <p class="text-[11px] text-zinc-500 mt-1">Chọn "chuẩn / cũ" nếu chạy frp gốc (vd v0.69.1) — ẩn các type mở rộng để tránh lỗi "invalid proxy type".</p>
+            <p class="text-[11px] text-zinc-500 mt-1">Chọn "chuẩn / cũ" nếu chạy frp gốc (vd v0.69.1). Không ẩn type nào — chỉ <b>cảnh báo đỏ</b> khi chọn type mở rộng mà node là bản chuẩn (sẽ báo "invalid proxy type").</p>
           </div>
         </div>
         <div id="inst-test-result" class="hidden rounded-lg px-3 py-2 text-sm"></div>
@@ -461,12 +545,88 @@ window.UI = (() => {
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeHelpPopover(); });
 
+  // ---------------- Chạy song song có GIỚI HẠN đồng thời ----------------
+  // Tránh đập N request tới N instance cùng lúc; worker xong cái nào gọi lại (cập nhật UI dần).
+  async function runLimited(items, limit, worker) {
+    let i = 0;
+    const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (i < items.length) { const idx = i++; await worker(items[idx], idx); }
+    });
+    await Promise.all(lanes);
+  }
+
+  /**
+   * Chế độ "Một | Tất cả" dùng chung cho các trang chọn-1-instance.
+   * Gộp: nút gạt (nhớ localStorage), tải nhiều instance có giới hạn đồng thời + thanh tiến trình,
+   * và combined() làm phẳng dữ liệu mọi instance (mỗi dòng kèm _iid/_iname).
+   *
+   * @param {object} o
+   *   o.kind      khóa localStorage + nhãn (vd 'clients','node-proxies')
+   *   o.label     nhãn 1 đơn vị ('provider' | 'node')
+   *   o.instances [{id,name}] danh sách active
+   *   o.selected  instance đang chọn (cho chế độ Một)
+   *   o.concurrency mặc định 2
+   *   o.load(inst) -> Promise<data>  (NÉM lỗi nếu không kết nối được)
+   *   o.pluck(data) -> array[]       (các dòng của instance đó; vd d=>d.proxies)
+   */
+  function multiInstance({ kind, label = 'provider', instances, selected, concurrency = 2, load, pluck }) {
+    const allKey = `frpc.${kind}.all`;
+    const canAll = instances.length > 1;
+    const allMode = canAll && localStorage.getItem(allKey) === '1';
+    const loadList = allMode ? instances : (selected ? [selected] : []);
+    const results = {}; // id -> { status:'loading'|'ok'|'err', data, error }
+
+    const toggleHtml = () => (canAll ? `<div class="inline-flex rounded-lg border border-zinc-700 overflow-hidden text-sm shrink-0">
+        <button data-mode="one" class="px-3 py-1.5 ${allMode ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-900 font-medium'}">Một ${escapeHtml(label)}</button>
+        <button data-mode="all" class="px-3 py-1.5 ${allMode ? 'bg-zinc-100 text-zinc-900 font-medium' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}">Tất cả (${instances.length})</button>
+      </div>` : '');
+
+    const combined = () => {
+      const out = [];
+      for (const it of loadList) {
+        const r = results[it.id];
+        if (r && r.status === 'ok') for (const row of (pluck(r.data) || [])) out.push({ ...row, _iid: it.id, _iname: it.name });
+      }
+      return out;
+    };
+
+    const bannerHtml = () => {
+      const done = loadList.filter((it) => results[it.id] && results[it.id].status !== 'loading').length;
+      const errs = loadList.filter((it) => results[it.id]?.status === 'err');
+      const pending = done < loadList.length;
+      const parts = [];
+      if (allMode || pending) parts.push(`<span class="${pending ? 'text-amber-400' : 'text-zinc-500'}">${pending ? '<span class="inline-block w-3 h-3 border-2 border-amber-500/40 border-t-amber-400 rounded-full animate-spin align-middle mr-1"></span>' : ''}Đã tải ${done}/${loadList.length} ${escapeHtml(label)}</span>`);
+      for (const it of errs) parts.push(`<span class="text-red-400" title="${escapeHtml(results[it.id].error || '')}">✕ ${escapeHtml(it.name)}</span>`);
+      return parts.join(' · ');
+    };
+
+    // Tải toàn bộ loadList; sau mỗi instance gọi onUpdate() để vẽ lại bảng + banner.
+    const run = (onUpdate) => runLimited(loadList, concurrency, async (it) => {
+      results[it.id] = { status: 'loading' };
+      onUpdate();
+      try { results[it.id] = { status: 'ok', data: await load(it) }; }
+      catch (err) { results[it.id] = { status: 'err', error: err.message }; }
+      onUpdate();
+    });
+
+    // Bắt sự kiện bấm nút gạt (gắn 1 lần trên container).
+    const wireToggle = (root) => root.addEventListener('click', (e) => {
+      const m = e.target.closest('[data-mode]');
+      if (!m) return;
+      localStorage.setItem(allKey, m.dataset.mode === 'all' ? '1' : '0');
+      App.rerender();
+    });
+
+    return { allMode, canAll, loadList, results, combined, toggleHtml, bannerHtml, run, wireToggle };
+  }
+
   return {
     toast, openModal, closeModal,
     spinner, emptyState, emptyNote, errorBox, needSelection,
-    statCard, card, btn, table, paginatedTable,
+    statCard, card, btn, table, paginatedTable, bulkSelect, bulkRun,
     selector, selectorBar, wireSelector,
     openInstanceModal, deleteInstance, instanceSwitch, toggleInstanceEnabled,
+    runLimited, multiInstance,
     help, HELP,
   };
 })();
