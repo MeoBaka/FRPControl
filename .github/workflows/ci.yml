@@ -1,10 +1,19 @@
 name: CI
 
-# Chạy mỗi khi push lên bất kỳ nhánh nào + mỗi Pull Request.
+# Kiểu như FRPCustom (golangci-lint): KHÔNG chạy với mọi push, chỉ chạy khi:
+#   - push vào nhánh chính (main / meobaka),
+#   - mở / cập nhật Pull Request,
+#   - bấm "Run workflow" thủ công trong tab Actions.
 on:
   push:
-    branches: ['**']
+    branches:
+      - main
+      - meobaka
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   lint:
