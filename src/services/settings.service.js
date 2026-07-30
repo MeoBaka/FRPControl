@@ -41,6 +41,14 @@ const DEFAULTS = {
   firewallSources: [],        // NHIỀU nguồn (mỗi phần tử 1 URL text IP/CIDR). Rỗng = dùng firewallSourceUrl. Tải hết rồi GỘP.
   firewallAutoUpdate: true,   // tự tải nguồn + build lại mỗi ngày (khi firewall/API bật)
   firewallUpdateTime: '00:00', // GIỜ chạy tự cập nhật hàng ngày (HH:MM, giờ máy chủ)
+
+  // ---- Cache: giữ ấm nền (keep-warm) ----
+  // MẶC ĐỊNH TẮT: frontend không tự refresh nên giữ ấm sinh request đều đặn kể cả khi ngồi yên;
+  // cache + singleflight đã đủ chặn phép nhân theo user. Chỉ bật khi có lưu lượng load cao liên tục.
+  cacheWarm: false,            // bật job giữ ấm (poll nền instance vừa xem)
+  cacheWarmIntervalSec: 8,     // chu kỳ làm mới (giây) — nên < TTL cache (10s)
+  cacheWarmWindowMin: 3,       // instance còn "nóng" bao lâu sau lần xem (phút)
+  cacheWarmConcurrency: 6,     // tối đa upstream đồng thời mỗi vòng
 };
 
 const MAX_FW_SOURCES = 30;   // trần số nguồn blacklist (chống lạm dụng / tải quá lâu)
@@ -143,6 +151,11 @@ export function previewSettings(patch) {
     if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) { const e = new Error('Giờ tự cập nhật phải dạng HH:MM (00:00–23:59).'); e.status = 400; throw e; }
     next.firewallUpdateTime = `${m[1].padStart(2, '0')}:${m[2]}`;
   }
+
+  if (patch.cacheWarm !== undefined) next.cacheWarm = bool(patch.cacheWarm);
+  if (patch.cacheWarmIntervalSec !== undefined) next.cacheWarmIntervalSec = Math.min(300, Math.max(2, Number(patch.cacheWarmIntervalSec) || DEFAULTS.cacheWarmIntervalSec));
+  if (patch.cacheWarmWindowMin !== undefined) next.cacheWarmWindowMin = Math.min(120, Math.max(1, Number(patch.cacheWarmWindowMin) || DEFAULTS.cacheWarmWindowMin));
+  if (patch.cacheWarmConcurrency !== undefined) next.cacheWarmConcurrency = Math.min(64, Math.max(1, Number(patch.cacheWarmConcurrency) || DEFAULTS.cacheWarmConcurrency));
 
   if (next.panelSSL) {
     // Bật SSL bắt buộc có Server IP + Port (cert tự tạo gắn theo IP; panel có địa chỉ rõ ràng).

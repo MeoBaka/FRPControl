@@ -128,11 +128,21 @@ Pages['system/settings'] = {
           const redisLine = (!c.l2Enabled || c.l2Mode === 'off')
             ? '<span class="text-zinc-400">Tắt</span> <span class="text-zinc-600">· chỉ dùng cache L1 (in-process)</span>'
             : `${c.l2Ready ? '<span class="text-emerald-400">● đã kết nối</span>' : '<span class="text-amber-400">○ chưa kết nối — đang tạm dùng L1</span>'} <span class="text-zinc-500">· ${c.l2Mode === 'embedded' ? `Nhúng, Node tự dựng${c.l2Hosting ? ' (tiến trình này đang HOST)' : ' (nối cổng chung)'}` : 'Redis ngoài'} · <span class="font-mono text-xs">${F.escapeHtml(c.l2Endpoint || '')}</span></span>`;
-          return UI.card('Cache &amp; Redis <span class="text-[11px] font-normal text-zinc-500">(chỉ đọc — cấu hình trong .env)</span>', `<div class="p-5 text-sm space-y-1.5">
-            <div><span class="text-zinc-500 inline-block w-36">Redis (L2)</span> ${redisLine}</div>
-            <div><span class="text-zinc-500 inline-block w-36">Cache L1</span> <span class="text-emerald-400">● luôn bật</span> <span class="text-zinc-500">· ${F.escapeHtml(String(c.l1Size ?? 0))} key trong RAM</span></div>
-            <div><span class="text-zinc-500 inline-block w-36">Đang giữ ấm</span> ${F.escapeHtml(String(c.warmCount ?? 0))} instance <span class="text-zinc-600">(vừa được xem gần đây → nền tự làm mới)</span></div>
-            <p class="text-[11px] text-zinc-500 pt-1 leading-relaxed">Bật Redis qua <span class="font-mono">.env</span>: <span class="font-mono">REDIS_EMBEDDED=1</span> (Node tự dựng, không cần cài) hoặc <span class="font-mono">REDIS_URL=redis://…</span> (Redis ngoài). Đổi xong phải <b>khởi động lại</b>. Không bật cũng chạy tốt bằng cache L1 — Redis chỉ cần khi chạy <b>nhiều panel</b> chia sẻ cache.</p>
+          return UI.card('Cache &amp; Redis', `<div class="p-5 text-sm space-y-3">
+            <div class="space-y-1.5">
+              <div><span class="text-zinc-500 inline-block w-36">Redis (L2)</span> ${redisLine} <span class="text-[10px] text-zinc-600">(chỉ đọc — .env)</span></div>
+              <div><span class="text-zinc-500 inline-block w-36">Cache L1</span> <span class="text-emerald-400">● luôn bật</span> <span class="text-zinc-500">· ${F.escapeHtml(String(c.l1Size ?? 0))} key trong RAM</span></div>
+            </div>
+            <div class="border-t border-zinc-800 pt-3 space-y-3">
+              ${checkbox('Giữ ấm nền (keep-warm)', 'cacheWarm', settings.cacheWarm, 'Poll nền các instance vừa xem để trang load tức thì. <b>Đánh đổi:</b> sinh request đều đặn tới frps/frpc kể cả khi không ai load lại. Bình thường cache + singleflight đã đủ — chỉ bật khi lưu lượng load cao liên tục.')}
+              <div id="warm-opts" class="${settings.cacheWarm ? '' : 'hidden'} grid grid-cols-1 sm:grid-cols-3 gap-4 pl-6">
+                ${field('Chu kỳ (giây)', 'cacheWarmIntervalSec', settings.cacheWarmIntervalSec, { type: 'number', hint: 'Nên < 10 (TTL cache) để không nguội.' })}
+                ${field('Cửa sổ nóng (phút)', 'cacheWarmWindowMin', settings.cacheWarmWindowMin, { type: 'number', hint: 'Giữ ấm bao lâu sau lần xem cuối.' })}
+                ${field('Đồng thời tối đa', 'cacheWarmConcurrency', settings.cacheWarmConcurrency, { type: 'number', hint: 'Số upstream song song mỗi vòng.' })}
+              </div>
+              ${c.warmEnabled ? `<p class="text-[11px] text-zinc-500 pl-6">Đang giữ ấm <b>${F.escapeHtml(String(c.warmCount ?? 0))}</b> instance.</p>` : ''}
+            </div>
+            <p class="text-[11px] text-zinc-500 pt-1 leading-relaxed border-t border-zinc-800 mt-1">Bật Redis qua <span class="font-mono">.env</span>: <span class="font-mono">REDIS_EMBEDDED=1</span> (Node tự dựng, không cần cài) hoặc <span class="font-mono">REDIS_URL=redis://…</span> (Redis ngoài); đổi xong phải <b>khởi động lại</b>. Giữ ấm đổi tại đây <b>có hiệu lực ngay</b>.</p>
           </div>`);
         })()}
 
@@ -148,6 +158,9 @@ Pages['system/settings'] = {
     });
     formEl.querySelector('[name=sslMode]')?.addEventListener('change', (e) => {
       root.querySelector('#acme-opts').classList.toggle('hidden', e.target.value !== 'acme');
+    });
+    formEl.querySelector('[name=cacheWarm]')?.addEventListener('change', (e) => {
+      root.querySelector('#warm-opts').classList.toggle('hidden', !e.target.checked);
     });
 
     if (!canUpdate) return;
@@ -183,6 +196,10 @@ Pages['system/settings'] = {
         firewallAutoUpdate: f.firewallAutoUpdate.checked,
         firewallUpdateTime: f.firewallUpdateTime.value,
         firewallSources: f.firewallSources.value.split(/[\r\n]+/).map((u) => u.trim()).filter(Boolean),
+        cacheWarm: f.cacheWarm.checked,
+        cacheWarmIntervalSec: Number(f.cacheWarmIntervalSec.value),
+        cacheWarmWindowMin: Number(f.cacheWarmWindowMin.value),
+        cacheWarmConcurrency: Number(f.cacheWarmConcurrency.value),
       };
       try {
         const res = await API.updateSettings(payload);

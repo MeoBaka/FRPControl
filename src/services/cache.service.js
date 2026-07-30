@@ -12,6 +12,7 @@
  */
 import { createRedisClient } from './redis.client.js';
 import { startEmbeddedRedis } from './redis.embedded.js';
+import { getSettings } from './settings.service.js';
 
 const l1 = new Map();            // key -> { val, exp(ms) }
 const inflight = new Map();      // key -> Promise (singleflight)
@@ -21,13 +22,22 @@ let embedded = null;             // handle server nhúng (nếu tiến trình n�
 let l2Mode = 'off';              // 'off' | 'external' | 'embedded' — để hiển thị trong Configs
 let l2Endpoint = '';             // endpoint đã che mật khẩu
 
-// ---- Keep-warm: giữ ấm cache cho instance VỪA ĐƯỢC XEM, để trang chỉ đọc cache (0 upstream) ----
-// key -> { producer, ttlMs, lastAccess }. Job nền làm mới các key còn "nóng"; key nguội tự rớt.
+// ---- Keep-warm (TÙY CHỌN, MẶC ĐỊNH TẮT — cấu hình trong web: System → Configs): giữ ấm cache
+// cho instance vừa xem, để trang chỉ đọc cache. Đánh đổi: poll nền liên tục suốt cửa sổ nóng sau
+// mỗi lần xem — sinh request đều đặn tới frps/frpc kể cả khi KHÔNG ai load lại (frontend không tự
+// refresh). Cache + singleflight đã đủ chặn phép nhân theo user, nên chỉ bật khi lưu lượng cao.
 const warm = new Map();
-const WARM_WINDOW_MS = Number(process.env.WARM_WINDOW_MS) || 180000;   // xem trong 3 phút = còn nóng
-const WARM_INTERVAL_MS = Number(process.env.WARM_INTERVAL_MS) || 8000; // chu kỳ làm mới (< TTL để không nguội)
-const WARM_CONCURRENCY = Number(process.env.WARM_CONCURRENCY) || 6;    // tối đa N upstream đồng thời/vòng
 let warmTimer = null;
+// Đọc cấu hình giữ ấm ĐỘNG từ settings (đổi trong web có hiệu lực ngay qua applyWarmSettings).
+function warmCfg() {
+  const s = getSettings();
+  return {
+    enabled: Boolean(s.cacheWarm),
+    interval: Math.max(1000, (Number(s.cacheWarmIntervalSec) || 8) * 1000),
+    window: Math.max(10000, (Number(s.cacheWarmWindowMin) || 3) * 60000),
+    concurrency: Math.max(1, Number(s.cacheWarmConcurrency) || 6),
+  };
+}
 
 /** Chạy worker theo lô có giới hạn đồng thời (dùng cho job giữ ấm). */
 async function runLimited(items, limit, worker) {
@@ -76,8 +86,19 @@ export async function initCache() {
   } else {
     console.log('[FRPControl] Cache: L1 (in-process). L2 tắt (không REDIS_URL / REDIS_EMBEDDED).');
   }
-  startWarmLoop();
-  console.log(`[FRPControl] Cache: giữ ấm nền mỗi ${WARM_INTERVAL_MS / 1000}s (tối đa ${WARM_CONCURRENCY} đồng thời), cửa sổ nóng ${WARM_WINDOW_MS / 60000} phút.`);
+  const w = warmCfg();
+  if (w.enabled) {
+    startWarmLoop();
+    console.log(`[FRPControl] Cache: giữ ấm nền BẬT — mỗi ${w.interval / 1000}s (tối đa ${w.concurrency} đồng thời), cửa sổ nóng ${w.window / 60000} phút.`);
+  } else {
+    console.log('[FRPControl] Cache: giữ ấm nền TẮT — trang chỉ gọi frps/frpc khi thật sự load; cache + singleflight vẫn chặn phép nhân theo user. (Bật trong Configs)');
+  }
+}
+
+/** Áp cấu hình giữ ấm sau khi đổi settings (bật/tắt/đổi chu kỳ có hiệu lực ngay, không cần restart). */
+export function applyWarmSettings() {
+  if (warmCfg().enabled) { if (!warmTimer) startWarmLoop(); }
+  else if (warmTimer) { clearTimeout(warmTimer); warmTimer = null; warm.clear(); }
 }
 
 /** Đóng gọn khi tắt panel: dừng loop giữ ấm + client + server nhúng (nếu đang host). */
@@ -92,6 +113,7 @@ export function closeCache() {
  * theo id) để nền poll bằng dữ liệu hiện tại và tự bỏ khi instance tắt/xóa (producer ném lỗi).
  */
 export function keepWarm(key, producer, ttlMs) {
+  if (!warmCfg().enabled) return; // tắt -> không giữ ấm, tránh poll nền
   const w = warm.get(key);
   if (w) { w.lastAccess = Date.now(); w.producer = producer; w.ttlMs = ttlMs; }
   else warm.set(key, { producer, ttlMs, lastAccess: Date.now() });
@@ -99,19 +121,19 @@ export function keepWarm(key, producer, ttlMs) {
 
 /** Khóa chống poll TRÙNG giữa nhiều panel: chỉ 1 panel làm mới mỗi key mỗi vòng (qua Redis SET NX).
  *  Không có L2 (đơn tiến trình) -> luôn thắng. Redis lỗi -> fail-open (cứ làm, L1 vẫn đúng). */
-async function tryWarmLock(key) {
+async function tryWarmLock(key, ttlMs) {
   if (!l2Enabled || !redis?.isReady()) return true;
-  try { return (await redis.setNX(`warmlock:${key}`, '1', WARM_INTERVAL_MS)) != null; }
+  try { return (await redis.setNX(`warmlock:${key}`, '1', ttlMs)) != null; }
   catch { return true; }
 }
 
-async function warmTick() {
+async function warmTick(cfg) {
   const t = Date.now();
-  for (const [k, w] of warm) if (t - w.lastAccess > WARM_WINDOW_MS) warm.delete(k); // rớt key nguội
+  for (const [k, w] of warm) if (t - w.lastAccess > cfg.window) warm.delete(k); // rớt key nguội
   const due = [...warm.entries()];
   if (!due.length) return;
-  await runLimited(due, WARM_CONCURRENCY, async ([key, w]) => {
-    if (!(await tryWarmLock(key))) return; // panel khác đang lo key này
+  await runLimited(due, cfg.concurrency, async ([key, w]) => {
+    if (!(await tryWarmLock(key, cfg.interval))) return; // panel khác đang lo key này
     try {
       const val = await w.producer();
       l1Set(key, val, w.ttlMs);
@@ -125,11 +147,13 @@ async function warmTick() {
 function startWarmLoop() {
   if (warmTimer) return;
   const loop = async () => {
-    try { await warmTick(); } catch { /* ignore */ }
-    warmTimer = setTimeout(loop, WARM_INTERVAL_MS);
+    const cfg = warmCfg();
+    if (!cfg.enabled) { warmTimer = null; warm.clear(); return; } // bị tắt giữa chừng -> dừng hẳn
+    try { await warmTick(cfg); } catch { /* ignore */ }
+    warmTimer = setTimeout(loop, cfg.interval);
     warmTimer.unref?.();
   };
-  warmTimer = setTimeout(loop, WARM_INTERVAL_MS);
+  warmTimer = setTimeout(loop, warmCfg().interval);
   warmTimer.unref?.();
 }
 
@@ -207,6 +231,7 @@ export function cacheStats() {
     l2Mode,                         // 'off' | 'external' | 'embedded'
     l2Endpoint,                     // đã che mật khẩu
     l2Hosting: Boolean(embedded),   // tiến trình này có đang HOST Redis nhúng không
+    warmEnabled: warmCfg().enabled,
     warmCount: warm.size,
   };
 }
