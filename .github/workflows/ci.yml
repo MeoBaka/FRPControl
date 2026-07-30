@@ -1,0 +1,32 @@
+name: CI
+
+# Chạy mỗi khi push lên bất kỳ nhánh nào + mỗi Pull Request.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  lint:
+    name: Lint & syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Chỉ có devDeps (eslint) nên install nhanh; không cần package-lock.
+      - name: Install deps
+        run: npm install --no-audit --no-fund
+
+      # ESLint parse TẤT CẢ file JS -> bắt cả lỗi cú pháp lẫn lỗi rule.
+      - name: ESLint
+        run: npx eslint .
+
+      # Kiểm cú pháp entrypoint (ESM + top-level await).
+      - name: Syntax check server.js
+        run: node --check server.js
