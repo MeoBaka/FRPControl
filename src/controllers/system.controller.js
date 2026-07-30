@@ -10,6 +10,7 @@ import * as runtime from '../runtime.js';
 import * as ssl from '../services/ssl.service.js';
 import * as certs from '../services/cert.service.js';
 import * as blacklist from '../services/blacklist.service.js';
+import { cacheStats } from '../services/cache.service.js';
 
 // ---------------- Users ----------------
 export async function listUsers(req, res, next) {
@@ -221,7 +222,7 @@ export async function listApiErrors(req, res, next) {
 // ---------------- Settings ----------------
 export async function getSettings(req, res) {
   const s = settings.getSettings();
-  res.json({ settings: s, listen: runtime.getListenInfo(), sslStatus: ssl.sslStatus(s) });
+  res.json({ settings: s, listen: runtime.getListenInfo(), sslStatus: ssl.sslStatus(s), cache: cacheStats() });
 }
 export async function updateSettings(req, res, next) {
   try {

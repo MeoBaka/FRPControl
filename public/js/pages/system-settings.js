@@ -6,7 +6,7 @@ Pages['system/settings'] = {
   async render(root) {
     const F = Fmt;
     const canUpdate = Store.can('settings.update');
-    const { settings, listen, sslStatus } = await API.getSettings();
+    const { settings, listen, sslStatus, cache } = await API.getSettings();
     const sslStatusLine = (() => {
       if (!sslStatus || !sslStatus.expiresAt) return '';
       const exp = new Date(sslStatus.expiresAt);
@@ -122,6 +122,19 @@ Pages['system/settings'] = {
           </div>
           <p class="text-[11px] text-zinc-500">Blacklist chỉ được tải/cập nhật khi bật <b>ít nhất một</b> trong hai công tắc trên. Quản lý & tra cứu ở <b>System → Firewall</b>.</p>
         </div>`)}
+
+        ${(() => {
+          const c = cache || {};
+          const redisLine = (!c.l2Enabled || c.l2Mode === 'off')
+            ? '<span class="text-zinc-400">Tắt</span> <span class="text-zinc-600">· chỉ dùng cache L1 (in-process)</span>'
+            : `${c.l2Ready ? '<span class="text-emerald-400">● đã kết nối</span>' : '<span class="text-amber-400">○ chưa kết nối — đang tạm dùng L1</span>'} <span class="text-zinc-500">· ${c.l2Mode === 'embedded' ? `Nhúng, Node tự dựng${c.l2Hosting ? ' (tiến trình này đang HOST)' : ' (nối cổng chung)'}` : 'Redis ngoài'} · <span class="font-mono text-xs">${F.escapeHtml(c.l2Endpoint || '')}</span></span>`;
+          return UI.card('Cache &amp; Redis <span class="text-[11px] font-normal text-zinc-500">(chỉ đọc — cấu hình trong .env)</span>', `<div class="p-5 text-sm space-y-1.5">
+            <div><span class="text-zinc-500 inline-block w-36">Redis (L2)</span> ${redisLine}</div>
+            <div><span class="text-zinc-500 inline-block w-36">Cache L1</span> <span class="text-emerald-400">● luôn bật</span> <span class="text-zinc-500">· ${F.escapeHtml(String(c.l1Size ?? 0))} key trong RAM</span></div>
+            <div><span class="text-zinc-500 inline-block w-36">Đang giữ ấm</span> ${F.escapeHtml(String(c.warmCount ?? 0))} instance <span class="text-zinc-600">(vừa được xem gần đây → nền tự làm mới)</span></div>
+            <p class="text-[11px] text-zinc-500 pt-1 leading-relaxed">Bật Redis qua <span class="font-mono">.env</span>: <span class="font-mono">REDIS_EMBEDDED=1</span> (Node tự dựng, không cần cài) hoặc <span class="font-mono">REDIS_URL=redis://…</span> (Redis ngoài). Đổi xong phải <b>khởi động lại</b>. Không bật cũng chạy tốt bằng cache L1 — Redis chỉ cần khi chạy <b>nhiều panel</b> chia sẻ cache.</p>
+          </div>`);
+        })()}
 
         <div id="settings-error" class="hidden rounded-lg px-3 py-2 text-sm bg-red-900/40 border border-red-700 text-red-200"></div>
         ${canUpdate ? `<div>${UI.btn('Lưu cấu hình', { variant: 'primary', attrs: 'id="settings-save"' })}</div>` : '<p class="text-xs text-zinc-500">Bạn không có quyền sửa cấu hình.</p>'}

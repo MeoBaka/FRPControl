@@ -61,43 +61,72 @@ function openTrafficModal(providerId, proxy) {
     },
   });
 }
+// Chạy worker theo lô có GIỚI HẠN đồng thời (mặc định 2) — tránh đập N request tới N provider
+// cùng lúc. Mỗi lần 1 provider xong sẽ gọi lại (qua worker) để cập nhật UI dần.
+async function runLimited(items, limit, worker) {
+  let i = 0;
+  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) { const idx = i++; await worker(items[idx], idx); }
+  });
+  await Promise.all(lanes);
+}
+
 Pages['providers/proxies'] = {
   title: 'Provider Proxies',
   subtitle: 'Toàn bộ proxy đang đăng ký trên FRPS',
   async render(root) {
+    const F = Fmt;
     const providers = Store.activeProviders();
+
+    // Nút Refresh buộc bỏ qua cache server (fresh=1) qua cờ 1 lần trong sessionStorage.
+    const fresh = sessionStorage.getItem('proxies.fresh') === '1';
+    sessionStorage.removeItem('proxies.fresh');
+
     App.setToolbar(
       UI.btn('<i class="fa-solid fa-rotate-right"></i> Refresh', { size: 'sm', attrs: 'id="refresh"' }) +
       (Store.can('proxies.delete') ? UI.btn('<i class="fa-solid fa-trash-can"></i> Clear Offline', { size: 'sm', variant: 'danger', attrs: 'id="clear-offline"' }) : ''),
       (el) => {
-        el.querySelector('#refresh')?.addEventListener('click', () => App.rerender());
+        el.querySelector('#refresh')?.addEventListener('click', () => { sessionStorage.setItem('proxies.fresh', '1'); App.rerender(); });
         el.querySelector('#clear-offline')?.addEventListener('click', async () => {
           const provider = Store.selectedProvider(); if (!provider) return;
           if (!confirm('Xóa các proxy offline khỏi FRPS?')) return;
-          try { await API.clearOffline(provider.id); UI.toast('Đã xóa proxy offline.', 'success'); App.rerender(); }
+          try { await API.clearOffline(provider.id); UI.toast('Đã xóa proxy offline.', 'success'); sessionStorage.setItem('proxies.fresh', '1'); App.rerender(); }
           catch (err) { UI.toast('Lỗi: ' + err.message, 'error'); }
         });
       }
     );
     if (!providers.length) { root.innerHTML = `<div class="p-6">${UI.errorBox('Chưa có provider nào đang bật.', 'Tất cả provider đã tắt — bật lại ở trang Providers.')}</div>`; return; }
 
-    const F = Fmt;
-    const provider = Store.selectedProvider();
-    const data = await API.overview(provider.id);
-    const reachable = data.reachable;
-    const proxies = reachable ? (data.proxies || []) : [];
+    // Chế độ "Tất cả provider": chỉ có nghĩa khi >1 provider. Nhớ lựa chọn qua localStorage.
+    const canAll = providers.length > 1;
+    const allMode = canAll && localStorage.getItem('frpc.proxies.all') === '1';
+    const loadList = allMode ? providers : [Store.selectedProvider()].filter(Boolean);
+    if (!loadList.length) { root.innerHTML = `<div class="p-6">${UI.errorBox('Chưa chọn provider.')}</div>`; return; }
 
     const TYPES = ['ALL', 'TCP', 'UDP', 'HTTP', 'HTTPS', 'TCPMUX', 'STCP', 'XTCP', 'SUDP', 'XUDP', 'TCP+UDP', 'STCP+SUDP', 'XTCP+XUDP', 'MC', 'PE'];
-    const clientIds = [...new Set(proxies.map((p) => p.clientId).filter(Boolean))];
-    const statuses = [...new Set(proxies.map((p) => p.status).filter(Boolean))].sort();
-    // Được điều hướng từ Status -> lọc sẵn (proxy có kết nối / proxy online)
     const preConn = sessionStorage.getItem('open.proxyConn'); sessionStorage.removeItem('open.proxyConn');
     const preStatus = sessionStorage.getItem('open.proxyStatus'); sessionStorage.removeItem('open.proxyStatus');
     const state = { type: 'ALL', q: '', client: '', conn: preConn === 'active' ? 'active' : 'all', status: preStatus || 'all' };
 
-    const HEADERS = ['Tên', 'Loại', 'Port', { label: 'Kết nối', align: 'right' }, 'Client', { label: 'Network', align: 'right' }, 'Trạng thái'];
+    // results[id] = { status:'loading'|'ok'|'err', proxies:[], error }. Gộp proxy mọi provider,
+    // gắn kèm _pid/_pname để lọc + điều hướng đúng provider.
+    const results = {};
+    const combined = () => {
+      const out = [];
+      for (const p of loadList) {
+        const r = results[p.id];
+        if (r && r.status === 'ok') for (const px of r.proxies) out.push({ ...px, _pid: p.id, _pname: p.name });
+      }
+      return out;
+    };
+
+    const HEADERS = [
+      ...(allMode ? ['Provider'] : []),
+      'Tên', 'Loại', 'Port', { label: 'Kết nối', align: 'right' }, 'Client', { label: 'Network', align: 'right' }, 'Trạng thái',
+    ];
     const rowHtml = (p) => `
-      <tr class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
+      <tr data-pid="${F.escapeHtml(p._pid || '')}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
+        ${allMode ? `<td class="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap">${F.escapeHtml(p._pname || '')}</td>` : ''}
         <td class="px-3 py-2 font-medium"><button data-open-node-proxy="${F.escapeHtml(p.name)}" title="Sang Node Proxies tìm proxy này" class="text-brand-400 hover:text-brand-300 hover:underline">${F.escapeHtml(p.name)}</button></td>
         <td class="px-3 py-2">${F.typeTag(p.type)}</td>
         <td class="px-3 py-2 tabular-nums">${p.conf?.remotePort ?? '—'}</td>
@@ -115,7 +144,7 @@ Pages['providers/proxies'] = {
       return `<button data-type="${t}" class="px-3 py-1 rounded-full text-xs transition ${active ? 'bg-zinc-100 text-zinc-900 font-medium' : 'bg-zinc-800/60 text-zinc-400 hover:text-zinc-200'}">${t}</button>`;
     }).join('');
 
-    const applyFilter = () => proxies.filter((p) => {
+    const applyFilter = () => combined().filter((p) => {
       const conns = p.curConns ?? 0;
       const q = state.q;
       const matchQ = !q || p.name.toLowerCase().includes(q) || String(p.conf?.remotePort ?? '').includes(q);
@@ -125,40 +154,87 @@ Pages['providers/proxies'] = {
         (state.conn === 'all' || (state.conn === 'active' ? conns > 0 : conns === 0)) &&
         matchQ;
     });
-    const draw = () => UI.paginatedTable(root.querySelector('#tbl'), { headers: HEADERS, rows: applyFilter().map(rowHtml), emptyText: 'Không có proxy phù hợp.' });
+
+    // Cập nhật option động cho lọc trạng thái/client theo dữ liệu đã tải (giữ nguyên lựa chọn hiện tại).
+    const syncFilterOptions = () => {
+      const rows = combined();
+      const statuses = [...new Set(rows.map((p) => p.status).filter(Boolean))].sort();
+      const clientIds = [...new Set(rows.map((p) => p.clientId).filter(Boolean))].sort();
+      const sf = root.querySelector('#status-filter');
+      if (sf) { sf.innerHTML = `<option value="all">Tất cả trạng thái</option>${statuses.map((s) => `<option value="${F.escapeHtml(s)}">${F.escapeHtml(s)}</option>`).join('')}`; sf.value = state.status; }
+      const cf = root.querySelector('#client-filter');
+      if (cf) { cf.innerHTML = `<option value="">All Clients</option>${clientIds.map((c) => `<option value="${F.escapeHtml(c)}">${F.escapeHtml(c)}</option>`).join('')}`; cf.value = state.client; }
+    };
+
+    const draw = () => {
+      syncFilterOptions();
+      UI.paginatedTable(root.querySelector('#tbl'), { headers: HEADERS, rows: applyFilter().map(rowHtml), emptyText: 'Không có proxy phù hợp.' });
+    };
+
+    // Thanh tiến trình tải + báo provider lỗi (chủ yếu cho chế độ Tất cả).
+    const updateBanner = () => {
+      const el = root.querySelector('#load-banner'); if (!el) return;
+      const done = loadList.filter((p) => results[p.id] && results[p.id].status !== 'loading').length;
+      const errs = loadList.filter((p) => results[p.id]?.status === 'err');
+      const pending = done < loadList.length;
+      const parts = [];
+      if (allMode || pending) parts.push(`<span class="${pending ? 'text-amber-400' : 'text-zinc-500'}">${pending ? '<span class="inline-block w-3 h-3 border-2 border-amber-500/40 border-t-amber-400 rounded-full animate-spin align-middle mr-1"></span>' : ''}Đã tải ${done}/${loadList.length} provider</span>`);
+      for (const p of errs) parts.push(`<span class="text-red-400" title="${F.escapeHtml(results[p.id].error || '')}">✕ ${F.escapeHtml(p.name)}</span>`);
+      el.innerHTML = parts.join(' · ');
+    };
+
+    const modeToggle = canAll ? `<div class="inline-flex rounded-lg border border-zinc-700 overflow-hidden text-sm shrink-0">
+        <button data-mode="one" class="px-3 py-1.5 ${allMode ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-900 font-medium'}">Một provider</button>
+        <button data-mode="all" class="px-3 py-1.5 ${allMode ? 'bg-zinc-100 text-zinc-900 font-medium' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}">Tất cả (${providers.length})</button>
+      </div>` : '';
 
     root.innerHTML = `<div class="p-6">
       <div class="flex flex-wrap items-center gap-3 mb-3">
-        ${UI.selectorBar('provider')}
+        ${modeToggle}
+        ${allMode ? '' : UI.selectorBar('provider')}
         <input id="q" placeholder="Tìm theo tên hoặc port..." class="flex-1 min-w-[180px] rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none" />
-        <select id="status-filter" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none">
-          <option value="all" ${state.status === 'all' ? 'selected' : ''}>Tất cả trạng thái</option>
-          ${statuses.map((s) => `<option value="${F.escapeHtml(s)}" ${state.status === s ? 'selected' : ''}>${F.escapeHtml(s)}</option>`).join('')}
-        </select>
+        <select id="status-filter" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"><option value="all">Tất cả trạng thái</option></select>
         <select id="conn-filter" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none">
           <option value="all" ${state.conn === 'all' ? 'selected' : ''}>Tất cả kết nối</option>
           <option value="active" ${state.conn === 'active' ? 'selected' : ''}>Có kết nối (&gt;0)</option>
           <option value="idle" ${state.conn === 'idle' ? 'selected' : ''}>Không kết nối (0)</option>
         </select>
-        <select id="client-filter" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none">
-          <option value="">All Clients</option>
-          ${clientIds.map((c) => `<option value="${F.escapeHtml(c)}">${F.escapeHtml(c)}</option>`).join('')}
-        </select>
+        <select id="client-filter" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"><option value="">All Clients</option></select>
       </div>
-      ${reachable ? `<div id="tabs" class="flex flex-wrap gap-2 mb-4">${tabHtml()}</div><div id="tbl"></div>`
-                  : UI.errorBox('Không kết nối được.', data.error || '')}
+      <div id="load-banner" class="text-xs mb-2"></div>
+      <div id="tabs" class="flex flex-wrap gap-2 mb-4">${tabHtml()}</div>
+      <div id="tbl"></div>
     </div>`;
-    UI.wireSelector(root);
-
-    if (!reachable) return;
+    if (!allMode) UI.wireSelector(root);
     draw();
-    // Click vào Client -> mở trang chi tiết client (cùng provider đang chọn)
+    updateBanner();
+
+    // Nạp từng provider, tối đa 2 cùng lúc; xong cái nào cập nhật bảng cái đó.
+    runLimited(loadList, 2, async (p) => {
+      results[p.id] = { status: 'loading' };
+      updateBanner();
+      try {
+        const ov = await API.overview(p.id, fresh);
+        results[p.id] = ov.reachable ? { status: 'ok', proxies: ov.proxies || [] } : { status: 'err', error: ov.error || 'Không kết nối được' };
+      } catch (err) {
+        results[p.id] = { status: 'err', error: err.message };
+      }
+      draw();
+      updateBanner();
+    });
+
     root.addEventListener('click', async (e) => {
+      const mode = e.target.closest('[data-mode]');
+      if (mode) {
+        localStorage.setItem('frpc.proxies.all', mode.dataset.mode === 'all' ? '1' : '0');
+        return App.rerender();
+      }
+      const tr = e.target.closest('tr');
+      const pid = (tr && tr.dataset.pid) || (loadList[0] && loadList[0].id);
       const tf = e.target.closest('[data-traffic]');
-      if (tf) return openTrafficModal(provider.id, proxies.find((x) => x.name === tf.dataset.traffic) || tf.dataset.traffic);
+      if (tf) { const px = combined().find((x) => x.name === tf.dataset.traffic && x._pid === pid); return openTrafficModal(pid, px || tf.dataset.traffic); }
       const c = e.target.closest('[data-open-client]');
-      if (c) { sessionStorage.setItem('open.client', c.dataset.openClient); return App.navigate('#/providers/clients'); }
-      // Click tên proxy -> tìm ĐÚNG node chứa proxy này rồi sang Node Proxies (lọc sẵn theo tên)
+      if (c) { if (pid) Store.setProvider(pid); sessionStorage.setItem('open.client', c.dataset.openClient); return App.navigate('#/providers/clients'); }
       const np = e.target.closest('[data-open-node-proxy]');
       if (np) {
         const name = np.dataset.openNodeProxy;

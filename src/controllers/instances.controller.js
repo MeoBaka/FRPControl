@@ -2,6 +2,14 @@ import * as storage from '../services/storage.service.js';
 import * as frps from '../services/frps.service.js';
 import * as frpc from '../services/frpc.service.js';
 import { canInstanceAction } from '../services/access.service.js';
+import { invalidate } from '../services/cache.service.js';
+
+/** Bỏ mọi cache của 1 instance (overview + clients + store) khi instance đổi/xóa. */
+function invalidateInstance(id) {
+  invalidate(`overview:${id}`);
+  invalidate(`clients:${id}`);
+  invalidate(`store:${id}`);
+}
 
 /** Kiểm tra kết nối tới một instance (dùng cho cả test lúc chưa lưu và đã lưu). */
 async function probe(instance) {
@@ -50,6 +58,7 @@ export async function update(req, res, next) {
   try {
     const item = await storage.updateInstance(req.params.id, req.body || {});
     if (!item) return res.status(404).json({ error: 'Không tìm thấy instance.' });
+    invalidateInstance(req.params.id); // bật/tắt/đổi URL-cred -> overview cũ hết đúng
     // Audit rõ hành động bật/tắt (khi payload chỉ đổi enabled).
     if (req.body && req.body.enabled !== undefined) {
       req._auditDetail = req.body.enabled ? 'bật instance' : 'tắt instance';
@@ -64,6 +73,7 @@ export async function remove(req, res, next) {
   try {
     const ok = await storage.deleteInstance(req.params.id);
     if (!ok) return res.status(404).json({ error: 'Không tìm thấy instance.' });
+    invalidateInstance(req.params.id);
     res.json({ deleted: true });
   } catch (err) {
     next(err);

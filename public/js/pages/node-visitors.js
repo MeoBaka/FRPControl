@@ -20,25 +20,37 @@ Pages['nodes/visitors'] = {
   subtitle: 'Quản lý visitor (store) trên FRPC',
   async render(root) {
     App.setToolbar(UI.btn('<i class="fa-solid fa-rotate-right"></i>', { size: 'sm', attrs: 'id="refresh"' }),
-      (el) => el.querySelector('#refresh')?.addEventListener('click', () => App.rerender()));
+      (el) => el.querySelector('#refresh')?.addEventListener('click', () => { sessionStorage.setItem('visitors.fresh', '1'); App.rerender(); }));
     const nodes = Store.activeNodes();
     if (!nodes.length) { root.innerHTML = `<div class="p-6">${UI.errorBox('Chưa có node nào đang bật.', 'Tất cả node đã tắt — bật lại ở trang Nodes.')}</div>`; return; }
     const node = Store.selectedNode();
 
+    // Chế độ "Tất cả node": bảng gộp visitor mọi node (chỉ >1 node). Nhớ localStorage.
+    if (nodes.length > 1 && localStorage.getItem('frpc.node-visitors.all') === '1') {
+      return renderAllVisitors(root, nodes);
+    }
+
     const F = Fmt;
+    const fresh = sessionStorage.getItem('visitors.fresh') === '1'; sessionStorage.removeItem('visitors.fresh');
+    const toggleHtml = nodes.length > 1 ? `<div class="inline-flex rounded-lg border border-zinc-700 overflow-hidden text-sm shrink-0">
+        <button data-mode="one" class="px-3 py-1.5 bg-zinc-100 text-zinc-900 font-medium">Một node</button>
+        <button data-mode="all" class="px-3 py-1.5 bg-zinc-800 text-zinc-400 hover:text-zinc-200">Tất cả (${nodes.length})</button>
+      </div>` : '';
+    const wireMode = (el) => el.addEventListener('click', (e) => { const m = e.target.closest('[data-mode]'); if (!m) return; localStorage.setItem('frpc.node-visitors.all', m.dataset.mode === 'all' ? '1' : '0'); App.rerender(); });
+
     // Lỗi nạp store (node offline/timeout) PHẢI hiện trong trang, không được ném lên route() —
     // route() thay sạch nội dung bằng error box, mất luôn selector nên không đổi node được nữa.
     let store;
     try {
-      store = await API.getStore(node.id);
+      store = await API.getStore(node.id, fresh);
     } catch (err) {
       root.innerHTML = `<div class="p-6">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div class="flex items-center gap-2">${UI.selectorBar('node')} ${UI.help('visitors')}</div>
+          <div class="flex items-center gap-2">${toggleHtml} ${UI.selectorBar('node')} ${UI.help('visitors')}</div>
         </div>
         ${UI.errorBox(`Không lấy được store của node "${F.escapeHtml(node.name)}".`, err.message)}
       </div>`;
-      UI.wireSelector(root);
+      UI.wireSelector(root); wireMode(root);
       return;
     }
 
@@ -46,7 +58,7 @@ Pages['nodes/visitors'] = {
     const canUpdate = Store.can('visitors.update');
     const canDelete = Store.can('visitors.delete');
     const bar = `<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-      <div class="flex items-center gap-2">${UI.selectorBar('node')} ${UI.help('visitors')}</div>
+      <div class="flex items-center gap-2">${toggleHtml} ${UI.selectorBar('node')} ${UI.help('visitors')}</div>
       ${store.enabled && canCreate ? UI.btn('<i class="fa-solid fa-plus"></i> Thêm visitor', { size: 'sm', variant: 'primary', attrs: 'id="add-visitor"' }) : ''}
     </div>`;
 
@@ -56,7 +68,7 @@ Pages['nodes/visitors'] = {
           <h3 class="font-medium mb-1">Store chưa được bật</h3>
           <p class="text-sm text-zinc-500">Cần cấu hình <span class="font-mono text-zinc-400">[store]</span> trong frpc.toml để quản lý visitor động.</p></div>
       </div>`;
-      UI.wireSelector(root);
+      UI.wireSelector(root); wireMode(root);
       return;
     }
 
@@ -109,7 +121,7 @@ Pages['nodes/visitors'] = {
     };
 
     root.innerHTML = `<div id="visitors-view" class="p-6">${bar}<div id="bulk-bar" class="hidden"></div><div id="tbl"></div></div>`;
-    UI.wireSelector(root);
+    UI.wireSelector(root); wireMode(root);
     const visitorEmpty = UI.emptyNote({
       icon: 'fa-user-shield',
       title: 'Chưa có visitor nào',
@@ -161,6 +173,97 @@ Pages['nodes/visitors'] = {
     });
   },
 };
+
+// Chế độ "Tất cả node": gộp visitor mọi node vào 1 bảng + cột Node. Thao tác từng dòng (toggle/
+// sửa/xóa) mang node context. KHÔNG bulk / thêm (cần chọn 1 node cụ thể) — có ghi chú hướng dẫn.
+function renderAllVisitors(root, nodes) {
+  const F = Fmt;
+  const fresh = sessionStorage.getItem('visitors.fresh') === '1'; sessionStorage.removeItem('visitors.fresh');
+  const canUpdate = Store.can('visitors.update');
+  const canDelete = Store.can('visitors.delete');
+  const mi = UI.multiInstance({
+    kind: 'node-visitors', label: 'node', instances: nodes, selected: null, concurrency: 2,
+    load: async (n) => API.getStore(n.id, fresh),
+    pluck: (store) => (store.enabled ? (store.visitors || []) : []),
+  });
+
+  const enableSwitch = (v) => {
+    const on = (v[v.type] || {}).enabled !== false;
+    return `<button type="button" data-toggle="${F.escapeHtml(v.name)}" data-nid="${F.escapeHtml(v._iid)}" role="switch" aria-checked="${on}" title="${on ? 'Đang bật — bấm để tắt' : 'Đang tắt — bấm để bật'}" class="align-middle relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${on ? 'bg-brand-600' : 'bg-zinc-600'}"><span class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${on ? 'translate-x-4' : 'translate-x-1'}"></span></button>`;
+  };
+  const HEADERS = ['Node', 'Tên', 'Loại', 'Tóm tắt', { label: 'Thao tác', align: 'right' }];
+  const rowHtml = (v) => {
+    const cfg = v[v.type] || {};
+    const summary = [cfg.serverName ? `→ ${cfg.serverName}` : '', (cfg.bindAddr || cfg.bindPort != null) ? `bind ${cfg.bindAddr || '127.0.0.1'}:${cfg.bindPort ?? '?'}` : ''].filter(Boolean).join(' · ');
+    return `<tr data-nid="${F.escapeHtml(v._iid)}" data-name="${F.escapeHtml(v.name)}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
+      <td class="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap">${F.escapeHtml(v._iname || '')}</td>
+      <td class="px-3 py-2 font-medium">${F.escapeHtml(v.name)}</td>
+      <td class="px-3 py-2">${F.typeTag(v.type)}</td>
+      <td class="px-3 py-2 text-xs text-zinc-400">${F.escapeHtml(summary || '—')}</td>
+      <td class="px-3 py-2 text-right whitespace-nowrap">
+        ${canUpdate ? enableSwitch(v) + ' ' : ''}
+        ${canUpdate ? UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${F.escapeHtml(v.name)}"` }) : ''}
+        ${canDelete ? UI.btn('Xóa', { size: 'sm', variant: 'danger', attrs: `data-del="${F.escapeHtml(v.name)}"` }) : ''}
+      </td></tr>`;
+  };
+
+  const state = { q: '' };
+  const rowsFiltered = () => { const q = state.q; return mi.combined().filter((v) => !q || v.name.toLowerCase().includes(q) || String(v[v.type]?.serverName || '').toLowerCase().includes(q)); };
+
+  root.innerHTML = `<div id="visitors-view" class="p-6">
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      ${mi.toggleHtml()} ${UI.help('visitors')}
+      <input id="v-search" placeholder="Tìm visitor / server name..." class="ml-auto rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm w-64 focus:border-brand-500 focus:outline-none" />
+    </div>
+    <div class="mb-2 text-[11px] text-zinc-500">Chế độ xem tất cả — <b>Thêm visitor</b> và thao tác hàng loạt: chuyển về <b>Một node</b>.</div>
+    <div id="load-banner" class="text-xs mb-2"></div>
+    <div id="tbl"></div>
+  </div>`;
+  mi.wireToggle(root);
+
+  const view = root.querySelector('#visitors-view');
+  const variantOf = (nid) => (Store.getInstance(nid)?.frpVariant) || 'extended';
+  const redraw = () => {
+    UI.paginatedTable(view.querySelector('#tbl'), { headers: HEADERS, rows: rowsFiltered().map(rowHtml), emptyText: 'Không có visitor nào (node chưa bật store cũng bị bỏ qua).' });
+    view.querySelector('#load-banner').innerHTML = mi.bannerHtml();
+  };
+  redraw();
+  mi.run(redraw);
+
+  view.querySelector('#v-search').addEventListener('input', (e) => { state.q = e.target.value.toLowerCase(); redraw(); });
+
+  view.addEventListener('click', async (e) => {
+    const tr = e.target.closest('tr'); const nid = tr && tr.dataset.nid;
+    const tog = e.target.closest('[data-toggle]');
+    if (tog) {
+      const name = tog.dataset.toggle; const tnid = tog.dataset.nid;
+      const def = mi.results[tnid]?.data?.visitors?.find((x) => x.name === name);
+      if (!def) return;
+      const inner = def[def.type] || {};
+      const cur = inner.enabled !== false;
+      tog.disabled = true;
+      try {
+        await API.updateStoreVisitor(tnid, name, { ...def, [def.type]: { ...inner, enabled: !cur } });
+        inner.enabled = !cur; def[def.type] = inner;       // cập nhật cache cục bộ
+        tog.outerHTML = enableSwitch({ ...def, _iid: tnid }); // chỉ vẽ lại nút
+        UI.toast(cur ? `Đã tắt "${name}".` : `Đã bật "${name}".`, 'success');
+      } catch (err) { tog.disabled = false; UI.toast('Lỗi: ' + err.message, 'error'); }
+      return;
+    }
+    const edit = e.target.closest('[data-edit]');
+    if (edit) {
+      try { const def = await API.getStoreVisitor(nid, edit.dataset.edit); openVisitorForm(nid, 'edit', def, variantOf(nid)); }
+      catch (err) { UI.toast('Không lấy được: ' + err.message, 'error'); }
+      return;
+    }
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      if (!confirm(`Xóa visitor "${del.dataset.del}" khỏi store của node này?`)) return;
+      try { await API.deleteStoreVisitor(nid, del.dataset.del); UI.toast('Đã xóa.', 'success'); App.rerender(); }
+      catch (err) { UI.toast('Xóa lỗi: ' + err.message, 'error'); }
+    }
+  });
+}
 
 function openVisitorForm(nodeId, mode, existingDef, variant = 'extended') {
   const F = Fmt;

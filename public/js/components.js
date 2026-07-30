@@ -545,12 +545,88 @@ window.UI = (() => {
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeHelpPopover(); });
 
+  // ---------------- Chạy song song có GIỚI HẠN đồng thời ----------------
+  // Tránh đập N request tới N instance cùng lúc; worker xong cái nào gọi lại (cập nhật UI dần).
+  async function runLimited(items, limit, worker) {
+    let i = 0;
+    const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (i < items.length) { const idx = i++; await worker(items[idx], idx); }
+    });
+    await Promise.all(lanes);
+  }
+
+  /**
+   * Chế độ "Một | Tất cả" dùng chung cho các trang chọn-1-instance.
+   * Gộp: nút gạt (nhớ localStorage), tải nhiều instance có giới hạn đồng thời + thanh tiến trình,
+   * và combined() làm phẳng dữ liệu mọi instance (mỗi dòng kèm _iid/_iname).
+   *
+   * @param {object} o
+   *   o.kind      khóa localStorage + nhãn (vd 'clients','node-proxies')
+   *   o.label     nhãn 1 đơn vị ('provider' | 'node')
+   *   o.instances [{id,name}] danh sách active
+   *   o.selected  instance đang chọn (cho chế độ Một)
+   *   o.concurrency mặc định 2
+   *   o.load(inst) -> Promise<data>  (NÉM lỗi nếu không kết nối được)
+   *   o.pluck(data) -> array[]       (các dòng của instance đó; vd d=>d.proxies)
+   */
+  function multiInstance({ kind, label = 'provider', instances, selected, concurrency = 2, load, pluck }) {
+    const allKey = `frpc.${kind}.all`;
+    const canAll = instances.length > 1;
+    const allMode = canAll && localStorage.getItem(allKey) === '1';
+    const loadList = allMode ? instances : (selected ? [selected] : []);
+    const results = {}; // id -> { status:'loading'|'ok'|'err', data, error }
+
+    const toggleHtml = () => (canAll ? `<div class="inline-flex rounded-lg border border-zinc-700 overflow-hidden text-sm shrink-0">
+        <button data-mode="one" class="px-3 py-1.5 ${allMode ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-900 font-medium'}">Một ${escapeHtml(label)}</button>
+        <button data-mode="all" class="px-3 py-1.5 ${allMode ? 'bg-zinc-100 text-zinc-900 font-medium' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}">Tất cả (${instances.length})</button>
+      </div>` : '');
+
+    const combined = () => {
+      const out = [];
+      for (const it of loadList) {
+        const r = results[it.id];
+        if (r && r.status === 'ok') for (const row of (pluck(r.data) || [])) out.push({ ...row, _iid: it.id, _iname: it.name });
+      }
+      return out;
+    };
+
+    const bannerHtml = () => {
+      const done = loadList.filter((it) => results[it.id] && results[it.id].status !== 'loading').length;
+      const errs = loadList.filter((it) => results[it.id]?.status === 'err');
+      const pending = done < loadList.length;
+      const parts = [];
+      if (allMode || pending) parts.push(`<span class="${pending ? 'text-amber-400' : 'text-zinc-500'}">${pending ? '<span class="inline-block w-3 h-3 border-2 border-amber-500/40 border-t-amber-400 rounded-full animate-spin align-middle mr-1"></span>' : ''}Đã tải ${done}/${loadList.length} ${escapeHtml(label)}</span>`);
+      for (const it of errs) parts.push(`<span class="text-red-400" title="${escapeHtml(results[it.id].error || '')}">✕ ${escapeHtml(it.name)}</span>`);
+      return parts.join(' · ');
+    };
+
+    // Tải toàn bộ loadList; sau mỗi instance gọi onUpdate() để vẽ lại bảng + banner.
+    const run = (onUpdate) => runLimited(loadList, concurrency, async (it) => {
+      results[it.id] = { status: 'loading' };
+      onUpdate();
+      try { results[it.id] = { status: 'ok', data: await load(it) }; }
+      catch (err) { results[it.id] = { status: 'err', error: err.message }; }
+      onUpdate();
+    });
+
+    // Bắt sự kiện bấm nút gạt (gắn 1 lần trên container).
+    const wireToggle = (root) => root.addEventListener('click', (e) => {
+      const m = e.target.closest('[data-mode]');
+      if (!m) return;
+      localStorage.setItem(allKey, m.dataset.mode === 'all' ? '1' : '0');
+      App.rerender();
+    });
+
+    return { allMode, canAll, loadList, results, combined, toggleHtml, bannerHtml, run, wireToggle };
+  }
+
   return {
     toast, openModal, closeModal,
     spinner, emptyState, emptyNote, errorBox, needSelection,
     statCard, card, btn, table, paginatedTable, bulkSelect, bulkRun,
     selector, selectorBar, wireSelector,
     openInstanceModal, deleteInstance, instanceSwitch, toggleInstanceEnabled,
+    runLimited, multiInstance,
     help, HELP,
   };
 })();

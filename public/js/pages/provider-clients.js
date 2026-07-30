@@ -5,26 +5,32 @@ Pages['providers/clients'] = {
   subtitle: 'Client (frpc) kết nối tới FRPS',
   async render(root) {
     App.setToolbar(UI.btn('<i class="fa-solid fa-rotate-right"></i>', { size: 'sm', attrs: 'id="refresh"' }),
-      (el) => el.querySelector('#refresh')?.addEventListener('click', () => App.rerender()));
+      (el) => el.querySelector('#refresh')?.addEventListener('click', () => { sessionStorage.setItem('clients.fresh', '1'); App.rerender(); }));
     const providers = Store.activeProviders();
     if (!providers.length) { root.innerHTML = `<div class="p-6">${UI.errorBox('Chưa có provider nào đang bật.', 'Tất cả provider đã tắt — bật lại ở trang Providers.')}</div>`; return; }
     const provider = Store.selectedProvider();
     // Nếu được điều hướng kèm yêu cầu mở 1 client cụ thể (từ trang Proxies)
     const openKey = sessionStorage.getItem('open.client');
     if (openKey) { sessionStorage.removeItem('open.client'); await renderDetail(root, provider, openKey); return; }
-    await renderList(root, provider);
+    await renderList(root, providers, provider);
   },
 };
 
-async function renderList(root, provider) {
+function renderList(root, providers, provider) {
   const F = Fmt;
-  const { clients } = await API.clients(provider.id);
-  const online = clients.filter((c) => c.online).length;
+  const fresh = sessionStorage.getItem('clients.fresh') === '1'; sessionStorage.removeItem('clients.fresh');
+  const mi = UI.multiInstance({
+    kind: 'provider-clients', label: 'provider', instances: providers, selected: provider, concurrency: 2,
+    load: async (p) => (await API.clients(p.id, fresh)).clients || [],
+    pluck: (clients) => clients,
+  });
+  const allMode = mi.allMode;
 
-  const HEADERS = ['', 'Client ID', 'Hostname', 'Version', 'Protocol', 'IP', 'Kết nối lúc', 'Trạng thái'];
+  const HEADERS = ['', ...(allMode ? ['Provider'] : []), 'Client ID', 'Hostname', 'Version', 'Protocol', 'IP', 'Kết nối lúc', 'Trạng thái'];
   const rowHtml = (c) => `
-    <tr data-client="${F.escapeHtml(c.key)}" class="client-row border-b border-zinc-800/60 hover:bg-zinc-800/40 cursor-pointer">
+    <tr data-client="${F.escapeHtml(c.key)}" data-pid="${F.escapeHtml(c._iid || (provider && provider.id) || '')}" class="client-row border-b border-zinc-800/60 hover:bg-zinc-800/40 cursor-pointer">
       <td class="px-3 py-2">${F.reachDot(c.online)}</td>
+      ${allMode ? `<td class="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap">${F.escapeHtml(c._iname || '')}</td>` : ''}
       <td class="px-3 py-2 font-medium">${F.escapeHtml(c.key)}</td>
       <td class="px-3 py-2 text-zinc-400">${F.escapeHtml(c.hostname || '—')}</td>
       <td class="px-3 py-2">${c.version ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">v${F.escapeHtml(c.version)}</span>` : '—'}</td>
@@ -36,30 +42,41 @@ async function renderList(root, provider) {
         : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-600/20 text-zinc-400 border border-zinc-600/40">Offline</span>'}</td>
     </tr>`;
 
+  const state = { q: '' };
+  const rowsFiltered = () => { const q = state.q; return mi.combined().filter((c) => !q || (c.key + (c.hostname || '') + (c.clientIP || '')).toLowerCase().includes(q)); };
+
   root.innerHTML = `<div id="clients-view" class="p-6">
     <div class="flex flex-wrap items-center gap-3 mb-4">
-      ${UI.selectorBar('provider')}
-      <span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Online ${online}</span>
-      <span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-600/20 text-zinc-400 border border-zinc-600/40">Offline ${clients.length - online}</span>
+      ${mi.toggleHtml()}
+      ${allMode ? '' : UI.selectorBar('provider')}
+      <span id="cnt-on" class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Online 0</span>
+      <span id="cnt-off" class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-600/20 text-zinc-400 border border-zinc-600/40">Offline 0</span>
       <input id="client-search" placeholder="Tìm client..." class="ml-auto rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm w-64 focus:border-brand-500 focus:outline-none" />
     </div>
+    <div id="load-banner" class="text-xs mb-2"></div>
     <div id="tbl"></div>
   </div>`;
-  UI.wireSelector(root);
+  if (!allMode) UI.wireSelector(root);
+  mi.wireToggle(root);
 
   const view = root.querySelector('#clients-view');
-  const draw = (items) => UI.paginatedTable(view.querySelector('#tbl'), { headers: HEADERS, rows: items.map(rowHtml), emptyText: 'Chưa có client nào kết nối.' });
-  draw(clients);
+  const redraw = () => {
+    UI.paginatedTable(view.querySelector('#tbl'), { headers: HEADERS, rows: rowsFiltered().map(rowHtml), emptyText: 'Chưa có client nào kết nối.' });
+    const all = mi.combined(); const on = all.filter((c) => c.online).length;
+    view.querySelector('#cnt-on').textContent = `Online ${on}`;
+    view.querySelector('#cnt-off').textContent = `Offline ${all.length - on}`;
+    view.querySelector('#load-banner').innerHTML = mi.bannerHtml();
+  };
+  redraw();
+  mi.run(redraw);
 
   const search = view.querySelector('#client-search');
-  search?.addEventListener('input', () => {
-    const q = search.value.toLowerCase();
-    draw(clients.filter((c) => (c.key + (c.hostname || '') + (c.clientIP || '')).toLowerCase().includes(q)));
-  });
+  search?.addEventListener('input', () => { state.q = search.value.toLowerCase(); redraw(); });
 
   view.addEventListener('click', (e) => {
-    const row = e.target.closest('.client-row');
-    if (row) renderDetail(root, provider, row.dataset.client);
+    const row = e.target.closest('.client-row'); if (!row) return;
+    const prov = Store.getInstance(row.dataset.pid) || provider;
+    renderDetail(root, prov, row.dataset.client);
   });
 }
 
@@ -112,5 +129,5 @@ async function renderDetail(root, provider, key) {
     rows, emptyText: 'Client chưa có proxy nào.',
   });
 
-  root.querySelector('#back').addEventListener('click', () => renderList(root, provider));
+  root.querySelector('#back').addEventListener('click', () => renderList(root, Store.activeProviders(), provider));
 }

@@ -3,8 +3,11 @@ import { config } from './src/config.js';
 import { bootstrap } from './src/services/bootstrap.js';
 import { startServer, getListenInfo, startRenewScheduler } from './src/runtime.js';
 import { startScheduler as startFirewallScheduler } from './src/services/blacklist.service.js';
+import { initCache, closeCache } from './src/services/cache.service.js';
 
 const seeded = await bootstrap();
+await initCache(); // cache 2 tầng: L1 + L2 Redis (ngoài qua REDIS_URL, hoặc nhúng qua REDIS_EMBEDDED)
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { closeCache(); process.exit(0); });
 const app = createApp();
 
 await startServer(app);

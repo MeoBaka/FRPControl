@@ -77,27 +77,37 @@ Pages['nodes/proxies'] = {
   subtitle: 'Proxy trên FRPC — trạng thái live + quản lý store',
   async render(root) {
     App.setToolbar(UI.btn('<i class="fa-solid fa-rotate-right"></i>', { size: 'sm', attrs: 'id="refresh"' }),
-      (el) => el.querySelector('#refresh')?.addEventListener('click', () => App.rerender()));
+      (el) => el.querySelector('#refresh')?.addEventListener('click', () => { sessionStorage.setItem('nodeproxies.fresh', '1'); App.rerender(); }));
     const nodes = Store.activeNodes();
     if (!nodes.length) { root.innerHTML = `<div class="p-6">${UI.errorBox('Chưa có node nào đang bật.', 'Tất cả node đã tắt — bật lại ở trang Nodes.')}</div>`; return; }
     const node = Store.selectedNode();
+    const fresh = sessionStorage.getItem('nodeproxies.fresh') === '1'; sessionStorage.removeItem('nodeproxies.fresh');
+
+    const allMode = nodes.length > 1 && localStorage.getItem('frpc.node-proxies.all') === '1';
+    const toggleHtml = nodes.length > 1 ? `<div class="inline-flex rounded-lg border border-zinc-700 overflow-hidden text-sm shrink-0">
+        <button data-mode="one" class="px-3 py-1.5 ${allMode ? 'bg-zinc-800 text-zinc-400 hover:text-zinc-200' : 'bg-zinc-100 text-zinc-900 font-medium'}">Một node</button>
+        <button data-mode="all" class="px-3 py-1.5 ${allMode ? 'bg-zinc-100 text-zinc-900 font-medium' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}">Tất cả (${nodes.length})</button>
+      </div>` : '';
 
     root.innerHTML = `<div class="p-6">
-      <div class="flex flex-wrap items-center gap-3 mb-4">${UI.selectorBar('node')}</div>
+      <div class="flex flex-wrap items-center gap-3 mb-4">${toggleHtml}${allMode ? '' : UI.selectorBar('node')}</div>
       <div id="tab-body">${UI.spinner()}</div>
     </div>`;
-    UI.wireSelector(root);
-    await renderProxies(root.querySelector('#tab-body'), node);
+    if (!allMode) UI.wireSelector(root);
+    root.addEventListener('click', (e) => { const m = e.target.closest('[data-mode]'); if (!m) return; localStorage.setItem('frpc.node-proxies.all', m.dataset.mode === 'all' ? '1' : '0'); App.rerender(); });
+
+    if (allMode) await renderAllProxies(root.querySelector('#tab-body'), nodes, fresh);
+    else await renderProxies(root.querySelector('#tab-body'), node, fresh);
   },
 };
 
 // ---------------- Bảng gộp: trạng thái live + quản lý store ----------------
-async function renderProxies(body, node) {
+async function renderProxies(body, node, fresh) {
   const F = Fmt;
   // Lấy song song: trạng thái live + định nghĩa store (kèm serverAddr). Lỗi 1 bên vẫn hiển thị bên kia.
   const [ov, store] = await Promise.all([
-    API.overview(node.id).catch((e) => ({ reachable: false, error: e.message, proxies: [] })),
-    API.getStore(node.id).catch(() => ({ enabled: false, proxies: [], serverAddr: '' })),
+    API.overview(node.id, fresh).catch((e) => ({ reachable: false, error: e.message, proxies: [] })),
+    API.getStore(node.id, fresh).catch(() => ({ enabled: false, proxies: [], serverAddr: '' })),
   ]);
   if (!ov.reachable && !store.enabled) { body.innerHTML = UI.errorBox('Không kết nối được.', ov.error || ''); return; }
 
@@ -303,6 +313,133 @@ async function renderProxies(body, node) {
       else UI.toast('Không mở được proxy: ' + err.message, 'error');
     }
   }
+}
+
+// ---------------- Chế độ "Tất cả node": gộp proxy mọi node + cột Node ----------------
+// Thao tác từng dòng (toggle/sửa/xóa store) mang node context. KHÔNG "Thêm proxy" (cần chọn 1 node).
+async function renderAllProxies(body, nodes, fresh) {
+  const F = Fmt;
+  const canUpdate = Store.can('proxies.update');
+  const canDelete = Store.can('proxies.delete');
+
+  // Gộp live + store của 1 node -> rows0 (giống chế độ Một node), kèm serverAddr để dựng Remote.
+  const buildRows = ({ ov, store }) => {
+    const live = (ov && ov.proxies) || [];
+    const storeDefs = (store && store.proxies) || [];
+    const byName = new Map(storeDefs.map((d) => [d.name, d]));
+    const liveNames = new Set(live.map((p) => p.name));
+    const sa = (store && store.serverAddr) || '';
+    return [
+      ...live.map((p) => ({ ...p, def: byName.get(p.name) || null, isStore: byName.has(p.name), _sa: sa })),
+      ...storeDefs.filter((d) => !liveNames.has(d.name)).map((d) => ({ name: d.name, type: d.type, status: 'new', remoteAddr: '', source: 'store', err: '', def: d, isStore: true, _sa: sa })),
+    ];
+  };
+
+  const mi = UI.multiInstance({
+    kind: 'node-proxies', label: 'node', instances: nodes, selected: null, concurrency: 2,
+    load: async (n) => {
+      const [ov, store] = await Promise.all([
+        API.overview(n.id, fresh).catch((e) => ({ reachable: false, error: e.message, proxies: [] })),
+        API.getStore(n.id, fresh).catch(() => ({ enabled: false, proxies: [], serverAddr: '' })),
+      ]);
+      if (!ov.reachable && !store.enabled) throw new Error(ov.error || 'Không kết nối được');
+      return { ov, store };
+    },
+    pluck: buildRows,
+  });
+
+  const enableSwitch = (p) => {
+    const on = (p.def ? (p.def[p.def.type] || {}) : {}).enabled !== false;
+    return `<button type="button" data-toggle="${F.escapeHtml(p.name)}" data-nid="${F.escapeHtml(p._iid)}" role="switch" aria-checked="${on}" title="${on ? 'Đang bật — bấm để tắt' : 'Đang tắt — bấm để bật'}" class="align-middle relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${on ? 'bg-brand-600' : 'bg-zinc-600'}"><span class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${on ? 'translate-x-4' : 'translate-x-1'}"></span></button>`;
+  };
+  const remoteText = (p) => {
+    const cfg = p.def ? (p.def[p.def.type] || {}) : {};
+    const ra = String(p.remoteAddr || '');
+    const m = ra.match(/^(.*):(\d+)$/);
+    let host = m ? m[1] : (/^\d+$/.test(ra) ? '' : ra);
+    let port = m ? m[2] : (/^\d+$/.test(ra) ? ra : '');
+    if (!host) host = p._sa || '';
+    if (!port && cfg.remotePort != null) port = String(cfg.remotePort);
+    return host && port ? `${host}:${port}` : (port ? `:${port}` : '—');
+  };
+
+  const TYPES = ['ALL', ...PROXY_TYPES.map((t) => t.toUpperCase())];
+  const state = { status: 'all', type: 'ALL', q: '' };
+  const matchStatus = (p) => state.status === 'all'
+    || (state.status === 'running' && p.status === 'running')
+    || (state.status === 'error' && ['error', 'start error', 'closed'].includes(p.status))
+    || (state.status === 'waiting' && ['wait start', 'new', 'check config'].includes(p.status));
+  const rowsFiltered = () => mi.combined().filter((p) => matchStatus(p)
+    && (state.type === 'ALL' || String(p.type).toUpperCase() === state.type)
+    && (!state.q || p.name.toLowerCase().includes(state.q) || remoteText(p).toLowerCase().includes(state.q)));
+
+  const HEADERS = ['Node', 'Tên', 'Loại', 'Trạng thái', { label: 'Remote', align: 'right' }, 'Source', 'Lỗi', { label: 'Thao tác', align: 'right' }];
+  const rowHtml = (p) => `<tr data-nid="${F.escapeHtml(p._iid)}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
+    <td class="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap">${F.escapeHtml(p._iname || '')}</td>
+    <td class="px-3 py-2 font-medium">${F.escapeHtml(p.name)}</td>
+    <td class="px-3 py-2">${F.typeTag(p.type)}</td>
+    <td class="px-3 py-2">${F.statusPill(p.status)}</td>
+    <td class="px-3 py-2 text-right font-mono text-xs text-zinc-300">${F.escapeHtml(remoteText(p))}</td>
+    <td class="px-3 py-2 text-xs text-zinc-500">${F.escapeHtml(p.source || '—')}</td>
+    <td class="px-3 py-2 text-xs text-red-400">${F.escapeHtml(p.err || '')}</td>
+    <td class="px-3 py-2 text-right whitespace-nowrap">
+      ${p.isStore && canUpdate ? enableSwitch(p) + ' ' : ''}
+      ${p.isStore && canUpdate ? UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${F.escapeHtml(p.name)}"` }) : ''}
+      ${p.isStore && canDelete ? UI.btn('Xóa', { size: 'sm', variant: 'danger', attrs: `data-del="${F.escapeHtml(p.name)}"` }) : ''}
+      ${!p.isStore ? '<span class="text-[10px] text-zinc-600">config tĩnh</span>' : ''}
+    </td></tr>`;
+
+  const chipsHtml = () => ['all', 'running', 'error', 'waiting'].map((k) => {
+    const lbl = { all: 'All', running: 'Running', error: 'Error', waiting: 'Waiting' }[k];
+    return `<button data-status="${k}" class="px-3 py-1 rounded-full text-xs transition ${state.status === k ? 'bg-zinc-100 text-zinc-900 font-medium' : 'bg-zinc-800/60 text-zinc-400 hover:text-zinc-200'}">${lbl}</button>`;
+  }).join(' ');
+  const typeHtml = () => TYPES.map((t) => `<button data-type="${t}" class="px-3 py-1 rounded-full text-xs transition ${state.type === t ? 'bg-zinc-100 text-zinc-900 font-medium' : 'bg-zinc-800/60 text-zinc-400 hover:text-zinc-200'}">${t}</button>`).join('');
+
+  body.innerHTML = `
+    <div class="flex flex-wrap items-center gap-3 mb-3">
+      <div id="chips" class="flex flex-wrap items-center gap-2">${chipsHtml()}</div>
+      <input id="q" placeholder="Tìm theo tên hoặc port..." class="ml-auto min-w-[180px] rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none" />
+    </div>
+    <div class="mb-2 text-[11px] text-zinc-500">Chế độ xem tất cả — <b>Thêm proxy</b>: chuyển về <b>Một node</b>. Sửa/tắt/xóa từng dòng vẫn dùng được (chỉ proxy trong store).</div>
+    <div id="types" class="flex flex-wrap gap-2 mb-4">${typeHtml()}</div>
+    <div id="load-banner" class="text-xs mb-2"></div>
+    <div id="tbl"></div>`;
+
+  const redraw = () => {
+    UI.paginatedTable(body.querySelector('#tbl'), { headers: HEADERS, rows: rowsFiltered().map(rowHtml), emptyText: 'Không có proxy phù hợp.' });
+    body.querySelector('#load-banner').innerHTML = mi.bannerHtml();
+  };
+  redraw();
+  mi.run(redraw);
+
+  body.querySelector('#q').addEventListener('input', (e) => { state.q = e.target.value.toLowerCase(); redraw(); });
+  body.querySelector('#chips').addEventListener('click', (e) => { const b = e.target.closest('[data-status]'); if (!b) return; state.status = b.dataset.status; body.querySelector('#chips').innerHTML = chipsHtml(); redraw(); });
+  body.querySelector('#types').addEventListener('click', (e) => { const b = e.target.closest('[data-type]'); if (!b) return; state.type = b.dataset.type; body.querySelector('#types').innerHTML = typeHtml(); redraw(); });
+
+  const variantOf = (id) => (Store.getInstance(id)?.frpVariant) || 'extended';
+  body.addEventListener('click', async (e) => {
+    const tr = e.target.closest('tr'); const nid = tr && tr.dataset.nid;
+    const tog = e.target.closest('[data-toggle]');
+    if (tog) {
+      const name = tog.dataset.toggle; const tnid = tog.dataset.nid;
+      const def = mi.results[tnid]?.data?.store?.proxies?.find((d) => d.name === name);
+      if (!def) return;
+      const inner = def[def.type] || {};
+      const cur = inner.enabled !== false;
+      tog.disabled = true;
+      try {
+        await API.updateStoreProxy(tnid, name, { ...def, [def.type]: { ...inner, enabled: !cur } });
+        inner.enabled = !cur; def[def.type] = inner;
+        tog.outerHTML = enableSwitch({ name, def, _iid: tnid });
+        UI.toast(cur ? `Đã tắt "${name}".` : `Đã bật "${name}".`, 'success');
+      } catch (err) { tog.disabled = false; UI.toast('Lỗi: ' + err.message, 'error'); }
+      return;
+    }
+    const edit = e.target.closest('[data-edit]');
+    if (edit) { try { const def = await API.getStoreProxy(nid, edit.dataset.edit); openProxyForm(nid, 'edit', def, variantOf(nid)); } catch (err) { UI.toast('Không lấy được: ' + err.message, 'error'); } return; }
+    const del = e.target.closest('[data-del]');
+    if (del) { if (!confirm(`Xóa proxy "${del.dataset.del}" khỏi store của node này?`)) return; try { await API.deleteStoreProxy(nid, del.dataset.del); UI.toast('Đã xóa.', 'success'); App.rerender(); } catch (err) { UI.toast('Xóa lỗi: ' + err.message, 'error'); } }
+  });
 }
 
 // ---------------- Form thêm/sửa proxy (ảnh 7) ----------------
