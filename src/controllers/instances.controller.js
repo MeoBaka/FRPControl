@@ -3,6 +3,7 @@ import * as frps from '../services/frps.service.js';
 import * as frpc from '../services/frpc.service.js';
 import { canInstanceAction } from '../services/access.service.js';
 import { invalidate } from '../services/cache.service.js';
+import * as storeMeta from '../services/storeMeta.service.js';
 
 /** Bỏ mọi cache của 1 instance (overview + clients + store) khi instance đổi/xóa. */
 function invalidateInstance(id) {
@@ -74,6 +75,7 @@ export async function remove(req, res, next) {
     const ok = await storage.deleteInstance(req.params.id);
     if (!ok) return res.status(404).json({ error: 'Không tìm thấy instance.' });
     invalidateInstance(req.params.id);
+    await storeMeta.dropInstance(req.params.id); // dọn metadata thời gian store của instance này
     res.json({ deleted: true });
   } catch (err) {
     next(err);

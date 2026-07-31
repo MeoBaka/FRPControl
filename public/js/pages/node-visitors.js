@@ -101,7 +101,7 @@ Pages['nodes/visitors'] = {
       ],
     });
 
-    const HEADERS = [bulk.th(), 'Tên', 'Loại', 'Tóm tắt', { label: 'Thao tác', align: 'right' }];
+    const HEADERS = [bulk.th(), 'Tên', 'Loại', 'Tóm tắt', 'Timeline', { label: 'Thao tác', align: 'right' }];
     const rowHtml = (def) => {
       const cfg = def[def.type] || {};
       const summary = [
@@ -113,6 +113,7 @@ Pages['nodes/visitors'] = {
         <td class="px-3 py-2 font-medium">${F.escapeHtml(def.name)}</td>
         <td class="px-3 py-2">${F.typeTag(def.type)}</td>
         <td class="px-3 py-2 text-xs text-zinc-400">${F.escapeHtml(summary || '—')}</td>
+        <td class="px-3 py-2">${F.timeline(def.createdAt, def.updatedAt)}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">
           ${canUpdate ? enableSwitch(def) + ' ' : ''}
           ${canUpdate ? UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${F.escapeHtml(def.name)}"` }) : ''}
@@ -191,7 +192,7 @@ function renderAllVisitors(root, nodes) {
     const on = (v[v.type] || {}).enabled !== false;
     return `<button type="button" data-toggle="${F.escapeHtml(v.name)}" data-nid="${F.escapeHtml(v._iid)}" role="switch" aria-checked="${on}" title="${on ? 'Đang bật — bấm để tắt' : 'Đang tắt — bấm để bật'}" class="align-middle relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${on ? 'bg-brand-600' : 'bg-zinc-600'}"><span class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${on ? 'translate-x-4' : 'translate-x-1'}"></span></button>`;
   };
-  const HEADERS = ['Node', 'Tên', 'Loại', 'Tóm tắt', { label: 'Thao tác', align: 'right' }];
+  const HEADERS = ['Node', 'Tên', 'Loại', 'Tóm tắt', 'Timeline', { label: 'Thao tác', align: 'right' }];
   const rowHtml = (v) => {
     const cfg = v[v.type] || {};
     const summary = [cfg.serverName ? `→ ${cfg.serverName}` : '', (cfg.bindAddr || cfg.bindPort != null) ? `bind ${cfg.bindAddr || '127.0.0.1'}:${cfg.bindPort ?? '?'}` : ''].filter(Boolean).join(' · ');
@@ -200,6 +201,7 @@ function renderAllVisitors(root, nodes) {
       <td class="px-3 py-2 font-medium">${F.escapeHtml(v.name)}</td>
       <td class="px-3 py-2">${F.typeTag(v.type)}</td>
       <td class="px-3 py-2 text-xs text-zinc-400">${F.escapeHtml(summary || '—')}</td>
+      <td class="px-3 py-2">${F.timeline(v.createdAt, v.updatedAt)}</td>
       <td class="px-3 py-2 text-right whitespace-nowrap">
         ${canUpdate ? enableSwitch(v) + ' ' : ''}
         ${canUpdate ? UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${F.escapeHtml(v.name)}"` }) : ''}

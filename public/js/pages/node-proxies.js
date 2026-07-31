@@ -212,7 +212,7 @@ async function renderProxies(body, node, fresh) {
     ],
   });
 
-  const HEADERS = [bulk.th(), 'Tên', 'Loại', 'Trạng thái', 'URL Local', { label: 'URL Remote', align: 'right' }, 'Source', 'Lỗi', { label: 'Thao tác', align: 'right' }];
+  const HEADERS = [bulk.th(), 'Tên', 'Loại', 'Trạng thái', 'URL Local', { label: 'URL Remote', align: 'right' }, 'Source', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
   const rowHtml = (p) => {
     const loc = localOf(p); const rem = remoteOf(p);
     const nameCell = p.isStore
@@ -227,6 +227,7 @@ async function renderProxies(body, node, fresh) {
       <td class="px-3 py-2 text-right">${cell(rem.url, rem.text)}</td>
       <td class="px-3 py-2 text-xs text-zinc-500">${F.escapeHtml(p.source || '—')}</td>
       <td class="px-3 py-2 text-xs text-red-400">${F.escapeHtml(p.err || '')}</td>
+      <td class="px-3 py-2">${F.timeline(p.def?.createdAt, p.def?.updatedAt)}</td>
       <td class="px-3 py-2 text-right whitespace-nowrap">
         ${p.isStore && canUpdate ? enableSwitch(p) + ' ' : ''}
         ${p.isStore && canUpdate ? UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${F.escapeHtml(p.name)}"` }) : ''}
@@ -373,7 +374,7 @@ async function renderAllProxies(body, nodes, fresh) {
     && (state.type === 'ALL' || String(p.type).toUpperCase() === state.type)
     && (!state.q || p.name.toLowerCase().includes(state.q) || remoteText(p).toLowerCase().includes(state.q)));
 
-  const HEADERS = ['Node', 'Tên', 'Loại', 'Trạng thái', { label: 'Remote', align: 'right' }, 'Source', 'Lỗi', { label: 'Thao tác', align: 'right' }];
+  const HEADERS = ['Node', 'Tên', 'Loại', 'Trạng thái', { label: 'Remote', align: 'right' }, 'Source', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
   const rowHtml = (p) => `<tr data-nid="${F.escapeHtml(p._iid)}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
     <td class="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap">${F.escapeHtml(p._iname || '')}</td>
     <td class="px-3 py-2 font-medium">${F.escapeHtml(p.name)}</td>
@@ -382,6 +383,7 @@ async function renderAllProxies(body, nodes, fresh) {
     <td class="px-3 py-2 text-right font-mono text-xs text-zinc-300">${F.escapeHtml(remoteText(p))}</td>
     <td class="px-3 py-2 text-xs text-zinc-500">${F.escapeHtml(p.source || '—')}</td>
     <td class="px-3 py-2 text-xs text-red-400">${F.escapeHtml(p.err || '')}</td>
+    <td class="px-3 py-2">${F.timeline(p.def?.createdAt, p.def?.updatedAt)}</td>
     <td class="px-3 py-2 text-right whitespace-nowrap">
       ${p.isStore && canUpdate ? enableSwitch(p) + ' ' : ''}
       ${p.isStore && canUpdate ? UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${F.escapeHtml(p.name)}"` }) : ''}

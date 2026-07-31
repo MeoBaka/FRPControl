@@ -3,6 +3,7 @@ import * as frps from '../services/frps.service.js';
 import * as frpc from '../services/frpc.service.js';
 import { canInstanceAction } from '../services/access.service.js';
 import { getCached, invalidate, keepWarm } from '../services/cache.service.js';
+import * as storeMeta from '../services/storeMeta.service.js';
 
 // Cache overview theo instance: chặn gọi lại Admin API của frps/frpc khi re-render / đổi qua lại
 // provider / tải nhiều provider cùng lúc. TTL ngắn để dữ liệu vẫn "gần real-time".
@@ -286,10 +287,13 @@ export async function store(req, res, next) {
   const instance = await loadFrpc(req, res);
   if (!instance) return;
   try {
-    res.json(await getCached(
+    const raw = await getCached(
       storeCacheKey(instance.id), OVERVIEW_TTL_MS,
       () => frpc.getStore(instance), { fresh: req.query.fresh === '1' },
-    ));
+    );
+    // Gắn createdAt/updatedAt do PANEL ghi (frpc không có) — decorate ngoài cache để mốc thời
+    // gian luôn mới ngay sau khi sửa, không phải chờ cache hết hạn.
+    res.json(await storeMeta.decorateStore(instance.id, raw));
   } catch (err) {
     next(err);
   }
@@ -345,6 +349,7 @@ export async function createStoreProxy(req, res, next) {
   try {
     const out = await frpc.createStoreProxy(instance, req.body || {});
     invalidateInstance(instance.id);
+    await storeMeta.markCreated(instance.id, 'proxy', (req.body || {}).name);
     res.status(201).json(out);
   } catch (err) {
     next(err);
@@ -357,6 +362,7 @@ export async function updateStoreProxy(req, res, next) {
   try {
     const out = await frpc.updateStoreProxy(instance, req.params.name, req.body || {});
     invalidateInstance(instance.id);
+    await storeMeta.markUpdated(instance.id, 'proxy', req.params.name);
     res.json(out);
   } catch (err) {
     next(err);
@@ -369,6 +375,7 @@ export async function deleteStoreProxy(req, res, next) {
   try {
     await frpc.deleteStoreProxy(instance, req.params.name);
     invalidateInstance(instance.id);
+    await storeMeta.markDeleted(instance.id, 'proxy', req.params.name);
     res.json({ ok: true, deleted: req.params.name });
   } catch (err) {
     next(err);
@@ -403,6 +410,7 @@ export async function createStoreVisitor(req, res, next) {
   try {
     const out = await frpc.createStoreVisitor(instance, req.body || {});
     invalidateInstance(instance.id);
+    await storeMeta.markCreated(instance.id, 'visitor', (req.body || {}).name);
     res.status(201).json(out);
   } catch (err) {
     next(err);
@@ -415,6 +423,7 @@ export async function updateStoreVisitor(req, res, next) {
   try {
     const out = await frpc.updateStoreVisitor(instance, req.params.name, req.body || {});
     invalidateInstance(instance.id);
+    await storeMeta.markUpdated(instance.id, 'visitor', req.params.name);
     res.json(out);
   } catch (err) {
     next(err);
@@ -427,6 +436,7 @@ export async function deleteStoreVisitor(req, res, next) {
   try {
     await frpc.deleteStoreVisitor(instance, req.params.name);
     invalidateInstance(instance.id);
+    await storeMeta.markDeleted(instance.id, 'visitor', req.params.name);
     res.json({ ok: true, deleted: req.params.name });
   } catch (err) {
     next(err);

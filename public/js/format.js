@@ -20,13 +20,9 @@ window.Fmt = (() => {
   // Unix seconds -> "x phút trước"
   // Nhận: unix GIÂY, unix MS, chuỗi số, hoặc chuỗi ISO ("2026-..."). Không hợp lệ -> "—".
   function timeAgo(ts) {
-    if (ts === null || ts === undefined || ts === '' || ts === 0) return '—';
-    let sec;
-    const n = Number(ts);
-    if (Number.isFinite(n)) sec = n > 1e12 ? Math.floor(n / 1000) : n; // >1e12 = mili giây
-    else { const p = Date.parse(ts); sec = Number.isFinite(p) ? Math.floor(p / 1000) : NaN; }
-    if (!Number.isFinite(sec)) return '—';
-    const diff = Math.floor(Date.now() / 1000) - sec;
+    const ms = toMs(ts); // dùng CHUNG bộ parse với absTime để không bao giờ lệch nhau
+    if (!Number.isFinite(ms)) return '—';
+    const diff = Math.floor(Date.now() / 1000) - Math.floor(ms / 1000);
     if (diff < 0) return 'vừa xong';
     const units = [
       [31536000, 'năm'],
@@ -42,22 +38,37 @@ window.Fmt = (() => {
     return `${diff} giây trước`;
   }
 
-  // Thời gian tuyệt đối cho tooltip (local). '' nếu không hợp lệ.
-  function absTime(ts) {
-    if (ts === null || ts === undefined || ts === '' || ts === 0) return '';
+  // Chuẩn hóa mọi kiểu mốc thời gian -> mili giây. NaN nếu không hợp lệ.
+  // Nhận: unix GIÂY, unix MS, chuỗi số, hoặc chuỗi ISO.
+  function toMs(ts) {
+    if (ts === null || ts === undefined || ts === '' || ts === 0) return NaN;
     const n = Number(ts);
-    const ms = Number.isFinite(n) ? (n > 1e12 ? n : n * 1000) : Date.parse(ts);
-    return Number.isFinite(ms) ? new Date(ms).toLocaleString('vi-VN') : '';
+    if (Number.isFinite(n)) return n > 1e12 ? n : n * 1000; // >1e12 = đã là mili giây
+    const p = Date.parse(ts);
+    return Number.isFinite(p) ? p : NaN;
   }
 
-  // Ô Timeline gọn: 2 dòng "C: <tạo>" / "U: <cập nhật>" (timeAgo, hover xem giờ đầy đủ).
+  // Thời gian tuyệt đối ĐẦY ĐỦ: "HH:MM:SS DD/MM/YYYY" (giờ máy người xem). '' nếu không hợp lệ.
+  function absTime(ts) {
+    const ms = toMs(ts);
+    if (!Number.isFinite(ms)) return '';
+    const d = new Date(ms);
+    const p = (v) => String(v).padStart(2, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+
+  // Ô Timeline: 2 dòng "C: <giờ phút giây ngày tháng năm> (~ n trước)" / "U: ...".
+  // Hiện giờ TUYỆT ĐỐI để biết chính xác, kèm khoảng cách tương đối trong ngoặc cho dễ ước lượng.
   // labels: đổi nhãn nếu muốn (vd { c:'Kết nối đầu', u:'Gần nhất' }).
   function timeline(created, updated, labels = {}) {
     const c = labels.c || 'C';
     const u = labels.u || 'U';
     const line = (lbl, ts) => {
       const abs = absTime(ts);
-      return `<div class="whitespace-nowrap"><span class="text-zinc-600">${lbl}:</span> <span class="text-zinc-400"${abs ? ` title="${escapeHtml(abs)}"` : ''}>${timeAgo(ts)}</span></div>`;
+      const body = abs
+        ? `<span class="text-zinc-300 tabular-nums">${abs}</span> <span class="text-zinc-600">(~${timeAgo(ts)})</span>`
+        : '<span class="text-zinc-600">—</span>';
+      return `<div class="whitespace-nowrap"><span class="text-zinc-600">${lbl}:</span> ${body}</div>`;
     };
     return `<div class="text-[11px] leading-tight space-y-0.5">${line(c, created)}${line(u, updated)}</div>`;
   }
