@@ -107,10 +107,11 @@ function renderStatusAll(root, providers, fresh) {
     pluck: (ov) => [ov], // 1 dòng = tổng quan của provider đó
   });
 
-  const HEADERS = ['Provider', 'Trạng thái', 'Version', { label: 'Clients', align: 'right' }, { label: 'Proxies', align: 'right' }, { label: 'Conns', align: 'right' }, { label: 'Traffic hôm nay', align: 'right' }];
+  const HEADERS = ['Provider', 'Trạng thái', 'Version', { label: 'Clients', align: 'right' }, { label: 'Proxies', align: 'right' }, { label: 'Conns', align: 'right' }, { label: 'Traffic hôm nay', align: 'right' }, 'Timeline'];
   const rowHtml = (ov) => {
     const s = ov.summary || {};
     const ver = s.version || (ov.serverInfo && ov.serverInfo.version) || '?';
+    const inst = Store.getInstance(ov._iid) || {};
     return `<tr data-pid="${F.escapeHtml(ov._iid)}" class="border-b border-zinc-800/60 hover:bg-zinc-800/40 cursor-pointer">
       <td class="px-3 py-2 font-medium">${F.escapeHtml(ov._iname || '')}</td>
       <td class="px-3 py-2"><span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Online</span></td>
@@ -119,6 +120,7 @@ function renderStatusAll(root, providers, fresh) {
       <td class="px-3 py-2 text-right tabular-nums">${s.onlineProxies ?? 0}<span class="text-zinc-600">/${s.totalProxies ?? 0}</span></td>
       <td class="px-3 py-2 text-right tabular-nums ${(s.curConns ?? 0) > 0 ? 'text-emerald-400' : 'text-zinc-400'}">${s.curConns ?? 0}</td>
       <td class="px-3 py-2 text-right text-xs whitespace-nowrap tabular-nums"><span class="text-emerald-400">↓</span> ${F.formatBytes(s.totalTrafficIn)} &nbsp;<span class="text-sky-400">↑</span> ${F.formatBytes(s.totalTrafficOut)}</td>
+      <td class="px-3 py-2">${F.timeline(inst.createdAt, inst.updatedAt)}</td>
     </tr>`;
   };
 

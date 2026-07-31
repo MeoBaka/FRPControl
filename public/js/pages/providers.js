@@ -42,7 +42,7 @@ Pages['providers'] = {
         }] : []),
       ],
     });
-    const HEADERS = [bulk.th(), '', { label: 'Bật', align: 'center' }, 'Tên', 'Nhóm', 'URL', 'Trạng thái', 'Phiên bản', 'Proxy', 'Network', { label: 'Thao tác', align: 'right' }];
+    const HEADERS = [bulk.th(), '', { label: 'Bật', align: 'center' }, 'Tên', 'Nhóm', 'URL', 'Trạng thái', 'Phiên bản', 'Proxy', 'Network', 'Timeline', { label: 'Thao tác', align: 'right' }];
 
     // Nội dung 1 dòng theo trạng thái overview: undefined = đang tải, {reachable,...} = đã xong.
     const rowInner = (p, ov) => {
@@ -83,6 +83,7 @@ Pages['providers'] = {
         <td class="px-3 py-2 text-sm">${version}</td>
         <td class="px-3 py-2 text-sm">${proxy}</td>
         <td class="px-3 py-2">${network}</td>
+        <td class="px-3 py-2">${F.timeline(p.createdAt, p.updatedAt)}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">
           ${canUpdate ? UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${p.id}"` }) : ''}
           ${canDelete ? UI.btn('Xóa', { size: 'sm', variant: 'danger', attrs: `data-del="${p.id}"` }) : ''}

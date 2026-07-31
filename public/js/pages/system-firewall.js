@@ -176,8 +176,7 @@ async function drawKeys(mount, F) {
     <td class="px-3 py-2 font-medium">${F.escapeHtml(k.name)}</td>
     <td class="px-3 py-2 font-mono text-xs text-zinc-400">${F.escapeHtml(k.prefix)}…</td>
     <td class="px-3 py-2 text-xs">${k.canAdd ? '<span class="text-amber-400">tra cứu + thêm chặn</span>' : '<span class="text-zinc-400">chỉ tra cứu</span>'}</td>
-    <td class="px-3 py-2 text-xs text-zinc-400">${new Date(k.createdAt).toLocaleDateString('vi-VN')}</td>
-    <td class="px-3 py-2 text-xs text-zinc-400">${k.lastUsedAt ? F.timeAgo(k.lastUsedAt) : '—'}</td>
+    <td class="px-3 py-2">${F.timeline(k.createdAt, k.lastUsedAt, { c: 'C', u: 'Dùng' })}</td>
     <td class="px-3 py-2 text-xs tabular-nums">${Number(k.requests || 0).toLocaleString('vi-VN')}</td>
     <td class="px-3 py-2 text-right whitespace-nowrap space-x-1">
       ${k.key ? UI.btn('Copy', { size: 'sm', attrs: `data-copy-key="${F.escapeHtml(k.key)}"` }) : UI.btn('Copy', { size: 'sm', attrs: 'disabled title="Key cũ không lưu raw"' })}
@@ -186,7 +185,7 @@ async function drawKeys(mount, F) {
     </td>
   </tr>`).join('');
   mount.innerHTML = `<div class="overflow-x-auto"><table class="w-full text-sm">
-    <thead class="text-xs text-zinc-500"><tr><th class="px-3 py-1.5 text-left">Tên</th><th class="px-3 py-1.5 text-left">Prefix</th><th class="px-3 py-1.5 text-left">Quyền</th><th class="px-3 py-1.5 text-left">Tạo</th><th class="px-3 py-1.5 text-left">Dùng lần cuối</th><th class="px-3 py-1.5 text-left">Requests</th><th></th></tr></thead>
+    <thead class="text-xs text-zinc-500"><tr><th class="px-3 py-1.5 text-left">Tên</th><th class="px-3 py-1.5 text-left">Prefix</th><th class="px-3 py-1.5 text-left">Quyền</th><th class="px-3 py-1.5 text-left">Timeline</th><th class="px-3 py-1.5 text-left">Requests</th><th></th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 }
 
@@ -204,10 +203,11 @@ async function drawCustom(mount, F) {
     <td class="px-3 py-2 text-xs text-zinc-400">${F.escapeHtml(c.reason || '—')}</td>
     <td class="px-3 py-2 text-xs text-zinc-500">${F.escapeHtml(c.addedBy || '—')}</td>
     <td class="px-3 py-2 text-xs">${fmtExp(c)}</td>
+    <td class="px-3 py-2">${F.timeline(c.addedAt, null)}</td>
     <td class="px-3 py-2 text-right">${UI.btn('Bỏ chặn', { size: 'sm', variant: 'danger', attrs: `data-unblock="${F.escapeHtml(c.input)}"` })}</td>
   </tr>`).join('');
   mount.innerHTML = `<div class="overflow-x-auto mt-1"><table class="w-full text-sm">
-    <thead class="text-xs text-zinc-500"><tr><th class="px-3 py-1.5 text-left">IP / CIDR</th><th class="px-3 py-1.5 text-left">Lý do</th><th class="px-3 py-1.5 text-left">Thêm bởi</th><th class="px-3 py-1.5 text-left">Hết hạn</th><th></th></tr></thead>
+    <thead class="text-xs text-zinc-500"><tr><th class="px-3 py-1.5 text-left">IP / CIDR</th><th class="px-3 py-1.5 text-left">Lý do</th><th class="px-3 py-1.5 text-left">Thêm bởi</th><th class="px-3 py-1.5 text-left">Hết hạn</th><th class="px-3 py-1.5 text-left">Timeline</th><th></th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 }
 

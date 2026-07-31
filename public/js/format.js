@@ -42,6 +42,26 @@ window.Fmt = (() => {
     return `${diff} giây trước`;
   }
 
+  // Thời gian tuyệt đối cho tooltip (local). '' nếu không hợp lệ.
+  function absTime(ts) {
+    if (ts === null || ts === undefined || ts === '' || ts === 0) return '';
+    const n = Number(ts);
+    const ms = Number.isFinite(n) ? (n > 1e12 ? n : n * 1000) : Date.parse(ts);
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString('vi-VN') : '';
+  }
+
+  // Ô Timeline gọn: 2 dòng "C: <tạo>" / "U: <cập nhật>" (timeAgo, hover xem giờ đầy đủ).
+  // labels: đổi nhãn nếu muốn (vd { c:'Kết nối đầu', u:'Gần nhất' }).
+  function timeline(created, updated, labels = {}) {
+    const c = labels.c || 'C';
+    const u = labels.u || 'U';
+    const line = (lbl, ts) => {
+      const abs = absTime(ts);
+      return `<div class="whitespace-nowrap"><span class="text-zinc-600">${lbl}:</span> <span class="text-zinc-400"${abs ? ` title="${escapeHtml(abs)}"` : ''}>${timeAgo(ts)}</span></div>`;
+    };
+    return `<div class="text-[11px] leading-tight space-y-0.5">${line(c, created)}${line(u, updated)}</div>`;
+  }
+
   function roleBadge(role) {
     const map = {
       frps: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
@@ -70,5 +90,5 @@ window.Fmt = (() => {
     return `<span class="status-dot ${reachable ? 'bg-emerald-500' : 'bg-red-500'} inline-block"></span>`;
   }
 
-  return { escapeHtml, formatBytes, timeAgo, roleBadge, typeTag, statusPill, reachDot };
+  return { escapeHtml, formatBytes, timeAgo, absTime, timeline, roleBadge, typeTag, statusPill, reachDot };
 })();

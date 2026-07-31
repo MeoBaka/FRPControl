@@ -42,7 +42,7 @@ Pages['nodes'] = {
         }] : []),
       ],
     });
-    const HEADERS = [bulk.th(), '', { label: 'Bật', align: 'center' }, 'Tên', 'Nhóm', 'URL', 'Trạng thái', 'Proxy chạy', 'Lỗi', { label: 'Thao tác', align: 'right' }];
+    const HEADERS = [bulk.th(), '', { label: 'Bật', align: 'center' }, 'Tên', 'Nhóm', 'URL', 'Trạng thái', 'Proxy chạy', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
 
     const rowInner = (n, ov) => {
       const disabled = n.enabled === false;
@@ -80,6 +80,7 @@ Pages['nodes'] = {
         <td class="px-3 py-2">${statusCell}</td>
         <td class="px-3 py-2 text-sm">${proxy}</td>
         <td class="px-3 py-2 text-sm">${problem}</td>
+        <td class="px-3 py-2">${F.timeline(n.createdAt, n.updatedAt)}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">
           ${canUpdate ? UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${n.id}"` }) : ''}
           ${canDelete ? UI.btn('Xóa', { size: 'sm', variant: 'danger', attrs: `data-del="${n.id}"` }) : ''}

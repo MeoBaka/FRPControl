@@ -47,6 +47,7 @@ Pages['system/certs'] = {
         <td class="px-3 py-2 font-medium">${F.escapeHtml(c.commonName)}</td>
         <td class="px-3 py-2 text-xs text-zinc-400 font-mono">${F.escapeHtml((c.altNames || []).join(', '))}</td>
         <td class="px-3 py-2 text-xs">${exp ? `${F.escapeHtml(exp.toLocaleDateString('vi-VN'))} · <span class="${color}">${left}</span>` : '—'}</td>
+        <td class="px-3 py-2">${F.timeline(c.createdAt, null)}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap space-x-1">
           ${dl(c.id)}
           ${canDelete ? UI.btn('Xóa', { size: 'sm', variant: 'danger', attrs: `data-del="${c.id}" data-name="${F.escapeHtml(c.commonName)}"` }) : ''}
@@ -58,7 +59,7 @@ Pages['system/certs'] = {
       ${UI.card('Chứng chỉ đã tạo', '<div id="tbl" class="p-4"></div>')}
     </div>`;
     UI.paginatedTable(root.querySelector('#tbl'), {
-      headers: ['Common Name', 'SAN', 'Hết hạn', { label: 'Thao tác', align: 'right' }],
+      headers: ['Common Name', 'SAN', 'Hết hạn', 'Timeline', { label: 'Thao tác', align: 'right' }],
       rows, emptyText: 'Chưa có chứng chỉ nào.',
     });
 

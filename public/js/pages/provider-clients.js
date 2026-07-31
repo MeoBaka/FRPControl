@@ -26,7 +26,7 @@ function renderList(root, providers, provider) {
   });
   const allMode = mi.allMode;
 
-  const HEADERS = ['', ...(allMode ? ['Provider'] : []), 'Client ID', 'Hostname', 'Version', 'Protocol', 'IP', 'Kết nối lúc', 'Trạng thái'];
+  const HEADERS = ['', ...(allMode ? ['Provider'] : []), 'Client ID', 'Hostname', 'Version', 'Protocol', 'IP', 'Kết nối lúc', 'Trạng thái', 'Timeline'];
   const rowHtml = (c) => `
     <tr data-client="${F.escapeHtml(c.key)}" data-pid="${F.escapeHtml(c._iid || (provider && provider.id) || '')}" class="client-row border-b border-zinc-800/60 hover:bg-zinc-800/40 cursor-pointer">
       <td class="px-3 py-2">${F.reachDot(c.online)}</td>
@@ -40,6 +40,7 @@ function renderList(root, providers, provider) {
       <td class="px-3 py-2">${c.online
         ? '<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Online</span>'
         : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-600/20 text-zinc-400 border border-zinc-600/40">Offline</span>'}</td>
+      <td class="px-3 py-2">${F.timeline(c.firstConnectedAt, c.lastConnectedAt)}</td>
     </tr>`;
 
   const state = { q: '' };

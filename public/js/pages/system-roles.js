@@ -15,7 +15,7 @@ Pages['system/roles'] = {
     const canUpdate = Store.can('roles.update');
     const canDelete = Store.can('roles.delete');
     const totalPerms = catalog.reduce((n, g) => n + g.actions.length, 0);
-    const HEADERS = ['Tên', 'Mô tả', 'Quyền', 'Users', { label: 'Thao tác', align: 'right' }];
+    const HEADERS = ['Tên', 'Mô tả', 'Quyền', 'Users', 'Timeline', { label: 'Thao tác', align: 'right' }];
     const rows = roles.map((r) => {
       const permText = r.permissions.includes('*') ? `Toàn quyền` : `${r.permissions.length}/${totalPerms}`;
       return `<tr class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
@@ -23,6 +23,7 @@ Pages['system/roles'] = {
         <td class="px-3 py-2 text-zinc-400 text-xs">${F.escapeHtml(r.description || '—')}</td>
         <td class="px-3 py-2 text-sm">${permText}</td>
         <td class="px-3 py-2 tabular-nums">${r.userCount}</td>
+        <td class="px-3 py-2">${F.timeline(r.createdAt, r.updatedAt)}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">
           ${canUpdate ? UI.btn(r.system ? 'Xem' : 'Sửa', { size: 'sm', attrs: `data-edit="${r.id}"` }) : ''}
           ${canDelete && !r.system ? UI.btn('Xóa', { size: 'sm', variant: 'danger', attrs: `data-del="${r.id}" data-name="${F.escapeHtml(r.name)}"` }) : ''}

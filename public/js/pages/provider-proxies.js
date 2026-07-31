@@ -122,7 +122,7 @@ Pages['providers/proxies'] = {
 
     const HEADERS = [
       ...(allMode ? ['Provider'] : []),
-      'Tên', 'Loại', 'Port', { label: 'Kết nối', align: 'right' }, 'Client', { label: 'Network', align: 'right' }, 'Trạng thái',
+      'Tên', 'Loại', 'Port', { label: 'Kết nối', align: 'right' }, 'Client', { label: 'Network', align: 'right' }, 'Trạng thái', 'Timeline',
     ];
     const rowHtml = (p) => `
       <tr data-pid="${F.escapeHtml(p._pid || '')}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
@@ -137,6 +137,7 @@ Pages['providers/proxies'] = {
         <td class="px-3 py-2 text-right text-xs whitespace-nowrap tabular-nums"><span class="text-emerald-400">↓</span> ${F.formatBytes(p.todayTrafficIn)} &nbsp;<span class="text-sky-400">↑</span> ${F.formatBytes(p.todayTrafficOut)}
           <button data-traffic="${F.escapeHtml(p.name)}" title="Xem chi tiết + traffic 7 ngày" class="ml-2 text-brand-400 hover:text-brand-300 hover:underline">Chi tiết</button></td>
         <td class="px-3 py-2">${F.statusPill(p.status)}</td>
+        <td class="px-3 py-2">${F.timeline(p.lastStartTime, p.lastCloseTime, { c: 'Bật', u: 'Đóng' })}</td>
       </tr>`;
 
     const tabHtml = () => TYPES.map((t) => {

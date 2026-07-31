@@ -17,7 +17,7 @@ Pages['system/users'] = {
     const canRevoke = Store.can('users.revoke');
     const canViewRoles = Store.can('roles.view');
     const canAssign = Store.can('users.assign');
-    const HEADERS = ['Username', 'Tên hiển thị', 'Role', 'Trạng thái', '2FA', { label: 'Phiên', align: 'right' }, 'Đăng nhập cuối', 'IP', { label: 'Thao tác', align: 'right' }];
+    const HEADERS = ['Username', 'Tên hiển thị', 'Role', 'Trạng thái', '2FA', { label: 'Phiên', align: 'right' }, 'Đăng nhập cuối', 'IP', 'Timeline', { label: 'Thao tác', align: 'right' }];
     const rows = users.map((u) => `
       <tr class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
         <td class="px-3 py-2 font-medium">${F.escapeHtml(u.username)}</td>
@@ -34,6 +34,7 @@ Pages['system/users'] = {
         <td class="px-3 py-2 text-right tabular-nums">${u.activeSessions ? `<span class="text-emerald-400">${u.activeSessions}</span>` : '<span class="text-zinc-600">0</span>'}</td>
         <td class="px-3 py-2 text-xs text-zinc-500">${u.lastLoginAt ? F.escapeHtml(new Date(u.lastLoginAt).toLocaleString('vi-VN')) : 'chưa'}</td>
         <td class="px-3 py-2 text-xs text-zinc-500 font-mono">${u.lastLoginIp ? F.escapeHtml(u.lastLoginIp) : '—'}</td>
+        <td class="px-3 py-2">${F.timeline(u.createdAt, u.updatedAt)}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">
           ${canRevoke && u.activeSessions > 0 ? UI.btn('Thu hồi phiên', { size: 'sm', attrs: `data-revoke="${u.id}" data-name="${F.escapeHtml(u.username)}"` }) : ''}
           ${canDisable2fa && u.twoFactorEnabled ? UI.btn('Tắt 2FA', { size: 'sm', attrs: `data-disable2fa="${u.id}" data-name="${F.escapeHtml(u.username)}"` }) : ''}
