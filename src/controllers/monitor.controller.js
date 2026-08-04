@@ -199,6 +199,33 @@ export async function providerFirewall(req, res, next) {
   catch (err) { next(err); }
 }
 
+/** [frps · fork] Trạng thái sống của Anti-Attack (đang tấn công / tracked / ban). KHÔNG cache:
+ *  đây là số liệu thời gian thực, cache 10s sẽ làm người vận hành đọc nhầm tình hình. */
+export async function providerFirewallStatus(req, res, next) {
+  const instance = await loadFrps(req, res);
+  if (!instance) return;
+  try { res.json(await frps.getFirewallStatus(instance)); }
+  catch (err) { next(err); }
+}
+
+/** [frps · fork] Tình trạng phân giải DNS của các rule đặt theo tên miền. */
+export async function providerFirewallDomains(req, res, next) {
+  const instance = await loadFrps(req, res);
+  if (!instance) return;
+  try { res.json({ domains: await frps.getFirewallDomains(instance) }); }
+  catch (err) { next(err); }
+}
+
+/** [frps · fork] Gỡ toàn bộ ban tự động của Anti-Attack. */
+export async function clearProviderFirewallBans(req, res, next) {
+  const instance = await loadFrps(req, res);
+  if (!instance) return;
+  try {
+    req._auditDetail = 'gỡ toàn bộ ban tự động (anti-attack)';
+    res.json(await frps.clearFirewallBans(instance));
+  } catch (err) { next(err); }
+}
+
 /** [frps · fork] Ghi cấu hình firewall native của frps. */
 export async function putProviderFirewall(req, res, next) {
   const instance = await loadFrps(req, res);

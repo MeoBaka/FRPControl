@@ -84,6 +84,21 @@ export function putFirewall(instance, body) {
   return callFrpApi(instance, '/api/firewall', { method: 'PUT', body });
 }
 
+/** [fork] Trạng thái SỐNG của Anti-Attack: đang bị tấn công, số nguồn theo dõi, danh sách ban. */
+export function getFirewallStatus(instance) {
+  return callFrpApi(instance, '/api/firewall/status');
+}
+
+/** [fork] Tình trạng phân giải các rule đặt theo TÊN MIỀN (địa chỉ hiện tại, lỗi DNS…). */
+export function getFirewallDomains(instance) {
+  return callFrpApi(instance, '/api/firewall/domains');
+}
+
+/** [fork] Gỡ TOÀN BỘ ban do Anti-Attack tự đặt (không đụng luật thủ công). */
+export function clearFirewallBans(instance) {
+  return callFrpApi(instance, '/api/firewall/bans', { method: 'DELETE' });
+}
+
 /** Chi tiết 1 client theo key/runID. */
 export function getClient(instance, key) {
   return callFrpApi(instance, `/api/clients/${encodeURIComponent(key)}`);

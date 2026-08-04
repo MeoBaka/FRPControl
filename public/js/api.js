@@ -116,6 +116,10 @@ window.API = (() => {
     traffic: (id, name) => request('GET', `/monitor/${id}/traffic/${encodeURIComponent(name)}`),
     providerFirewall: (id) => request('GET', `/monitor/${id}/firewall`),
     putProviderFirewall: (id, body) => request('PUT', `/monitor/${id}/firewall`, body),
+    // Anti-Attack (fork)
+    providerFirewallStatus: (id) => request('GET', `/monitor/${id}/firewall/status`),
+    providerFirewallDomains: (id) => request('GET', `/monitor/${id}/firewall/domains`),
+    clearProviderFirewallBans: (id) => request('DELETE', `/monitor/${id}/firewall/bans`),
 
     // Node (frpc) — config file tổng
     getConfig: (id) => request('GET', `/monitor/${id}/config`),

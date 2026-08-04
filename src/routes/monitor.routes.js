@@ -22,6 +22,10 @@ router.delete('/:id/proxies/offline', instanceCap('proxies.delete', 'update'), c
 // frps — firewall native (fork)
 router.get('/:id/firewall', canView, ctrl.providerFirewall);
 router.put('/:id/firewall', instanceCap('providers.update', 'update'), ctrl.putProviderFirewall);
+// Anti-Attack (fork): trạng thái sống + DNS của rule tên miền + gỡ ban tự động.
+router.get('/:id/firewall/status', canView, ctrl.providerFirewallStatus);
+router.get('/:id/firewall/domains', canView, ctrl.providerFirewallDomains);
+router.delete('/:id/firewall/bans', instanceCap('providers.update', 'update'), ctrl.clearProviderFirewallBans);
 
 // frpc — config
 router.get('/:id/config', instanceCap('configs.view', 'monitor'), ctrl.getConfig);
