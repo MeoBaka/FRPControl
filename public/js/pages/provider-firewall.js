@@ -5,7 +5,7 @@ const FW_DEFAULT_PROVIDER = () => ({
   mode: 'off', frpControlURL: '', frpControlAPIKey: '',
   url: '', method: 'GET', body: '', headers: {}, blockedPath: 'results.0.blacklisted',
   reasonPath: 'results.0.reason',
-  cacheTTLSec: 300, timeoutMs: 800, failOpen: false, insecureTLS: false,
+  cacheTTLSec: 300, timeoutMs: 800, failOpen: false, insecureTLS: false, blocking: false,
 });
 
 // ---- Anti-Attack (fork): giới hạn tần suất theo NGUỒN, chạy SAU luật + provider ----
@@ -42,7 +42,7 @@ function aaMerge(src) {
 
 Pages['providers/firewall'] = {
   title: 'Provider Firewall',
-  subtitle: 'Firewall native của frps: luật theo IP nguồn + port đích → reputation provider → Anti-Attack (giới hạn tần suất) → default policy',
+  subtitle: 'Firewall native của frps: luật theo IP/CIDR/tên miền + port đích → reputation provider → default policy',
   async render(root) {
     const F = Fmt;
     const providers = Store.activeProviders();
@@ -69,12 +69,24 @@ Pages['providers/firewall'] = {
     let hasWebPort = false;
     let hasAA = false;      // bản có Anti-Attack (giới hạn tần suất + ban tự động)
     let hasKernelBan = false;
+    // Bản firewall MỚI (đã bỏ Anti-Attack): vẫn có rule theo tên miền + domainRefreshSec + provider.blocking,
+    // thêm GET /api/firewall/provider. Config KHÔNG có field nào phân biệt nó với bản 1.8.45 (frps lược
+    // domainRefreshSec/blocking khi = 0/false), nên nhận diện bằng chính endpoint provider — backend trả
+    // { supported:false } khi frps cũ không có endpoint đó.
+    let hasDomains = false;     // rule theo tên miền + chu kỳ phân giải DNS
+    let hasProviderApi = false; // có GET /api/firewall/provider (ngữ nghĩa provider mới)
+    let provStatus = null;
     try {
       const s = await API.providerFirewall(provider.id);
       isNew = Object.prototype.hasOwnProperty.call(s, 'controlPort');
       hasWebPort = Object.prototype.hasOwnProperty.call(s, 'webPort');
       hasAA = Object.prototype.hasOwnProperty.call(s, 'antiAttacker');
       hasKernelBan = Object.prototype.hasOwnProperty.call(s, 'kernelBan');
+      if (isNew && !hasAA) {
+        try { provStatus = await API.providerFirewallProviderStatus(provider.id); hasProviderApi = provStatus?.supported === true; }
+        catch { provStatus = null; }
+      }
+      hasDomains = hasAA || hasProviderApi || Object.prototype.hasOwnProperty.call(s, 'domainRefreshSec');
       snap = {
         enabled: Boolean(s.enabled),
         default: s.default === 'deny' ? 'deny' : 'allow',
@@ -83,10 +95,9 @@ Pages['providers/firewall'] = {
       };
       if (isNew) snap.controlPort = Boolean(s.controlPort);
       if (hasWebPort) snap.webPort = Boolean(s.webPort);
-      if (hasAA) {
-        snap.antiAttacker = aaMerge(s.antiAttacker);
-        snap.domainRefreshSec = Number(s.domainRefreshSec) || 0;
-      }
+      if (hasAA) snap.antiAttacker = aaMerge(s.antiAttacker);
+      // Bản mới: frps coi <=0 là 60 giây và không trả field khi chưa đặt -> hiện đúng giá trị hiệu lực.
+      if (hasDomains) snap.domainRefreshSec = Number(s.domainRefreshSec) || (hasProviderApi ? 60 : 0);
       if (hasKernelBan) snap.kernelBan = { enabled: Boolean(s.kernelBan?.enabled), backend: s.kernelBan?.backend || 'auto' };
       if (!snap.provider.headers) snap.provider.headers = {};
     } catch (err) {
@@ -128,9 +139,15 @@ Pages['providers/firewall'] = {
       const common = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3 pt-3 border-t border-zinc-800">
         <label class="block"><span class="text-xs text-zinc-400">Cache TTL (s)</span>${inp(p.cacheTTLSec, 'data-p="cacheTTLSec" type="number"', '300')}</label>
         <label class="block"><span class="text-xs text-zinc-400">Timeout (ms)</span>${inp(p.timeoutMs, 'data-p="timeoutMs" type="number"', '800')}</label>
-        <label class="flex items-center gap-2 text-sm text-zinc-300 pt-5"><input type="checkbox" data-p="failOpen" ${p.failOpen ? 'checked' : ''} class="rounded bg-zinc-800 border-zinc-700"/> Fail-open <span class="text-[11px] text-zinc-500">(lỗi = cho qua)</span></label>
+        <label class="flex items-center gap-2 text-sm text-zinc-300 pt-5"><input type="checkbox" data-p="failOpen" ${p.failOpen ? 'checked' : ''} class="rounded bg-zinc-800 border-zinc-700"/> Fail-open <span class="text-[11px] text-zinc-500">${hasProviderApi ? '(IP chưa từng được trả lời + provider lỗi = cho qua)' : '(lỗi = cho qua)'}</span></label>
         <label class="flex items-center gap-2 text-sm text-zinc-300 pt-5"><input type="checkbox" data-p="insecureTLS" ${p.insecureTLS ? 'checked' : ''} class="rounded bg-zinc-800 border-zinc-700"/> Insecure TLS <span class="text-[11px] text-zinc-500">(self-signed)</span></label>
-      </div>`;
+        ${hasDomains ? `<label class="flex items-start gap-2 text-sm text-zinc-300 col-span-2 sm:col-span-4"><input type="checkbox" data-p="blocking" ${p.blocking ? 'checked' : ''} class="mt-0.5 rounded bg-zinc-800 border-zinc-700"/>
+          <span>Blocking — IP mới phải <b>chờ câu trả lời đầu tiên</b>
+            <span class="block text-[11px] text-zinc-500 mt-0.5">Chỉ áp cho proxy, chờ tối đa bằng Timeout. Tắt (mặc định): IP mới được cho qua ngay, frps hỏi provider ở nền và chặn từ kết nối sau nếu IP bẩn.</span></span></label>` : ''}
+      </div>
+      ${hasProviderApi ? `<div class="mt-3 rounded-lg bg-zinc-800/40 border border-zinc-700/60 p-2.5 text-[11px] text-zinc-400 leading-relaxed">
+        <b class="text-zinc-300">Cách bản frps này dùng provider:</b> cổng <b>control</b> và <b>dashboard</b> không bao giờ bị chặn hay phải chờ vì provider lỗi. <b>Proxy</b> giữ câu trả lời gần nhất của từng IP: hết Cache TTL thì hỏi lại ở nền, provider chết thì câu cũ còn hiệu lực tối đa 24 giờ. Fail-open chỉ quyết định với IP <b>chưa từng</b> có câu trả lời. Đổi bất kỳ field nào ở đây rồi Lưu sẽ xóa cache; <b>default = deny</b> thì không hỏi provider.
+      </div>` : ''}`;
       return inner + common;
     };
 
@@ -295,6 +312,13 @@ Pages['providers/firewall'] = {
             <option value="custom" ${snap.provider.mode === 'custom' ? 'selected' : ''}>Custom API</option>
           </select></label>
         <div id="fw-provider-fields">${providerFieldsHtml()}</div>
+        ${hasProviderApi ? `<div class="pt-3 border-t border-zinc-800">
+          <div class="flex items-center justify-between gap-3 mb-1.5">
+            <span class="text-sm text-zinc-300">Trạng thái provider</span>
+            ${UI.btn('Làm mới', { size: 'sm', attrs: 'id="fw-prov-refresh"' })}
+          </div>
+          <div id="fw-prov-status" class="text-xs text-zinc-500"></div>
+        </div>` : ''}
       </div>`)}
 
       ${hasAA ? aaCard() : ''}
@@ -306,14 +330,14 @@ Pages['providers/firewall'] = {
               <option value="allow" ${snap.default === 'allow' ? 'selected' : ''}>allow</option>
               <option value="deny" ${snap.default === 'deny' ? 'selected' : ''}>deny</option>
             </select></label>
-          ${hasAA ? `<label class="text-xs text-zinc-400 flex items-center gap-1.5">Làm mới DNS (giây)
+          ${hasDomains ? `<label class="text-xs text-zinc-400 flex items-center gap-1.5">Làm mới DNS (giây)
             <input type="number" id="fw-domain-refresh" min="0" value="${esc(String(snap.domainRefreshSec || 0))}" ${canUpdate ? '' : 'disabled'} class="w-20 rounded-lg bg-zinc-800 border border-zinc-700 px-2 py-1.5 text-sm focus:border-brand-500 focus:outline-none" />
           </label>
           ${UI.btn('Xem DNS', { size: 'sm', attrs: 'id="fw-domains"' })}` : ''}
           <div class="flex-1"></div>
           ${canUpdate ? UI.btn('Thêm luật', { size: 'sm', attrs: 'id="fw-add-rule"' }) : ''}
         </div>
-        ${hasAA ? '<div id="fw-domain-status" class="mb-2 text-[11px]"></div>' : ''}
+        ${hasDomains ? '<div id="fw-domain-status" class="mb-2 text-[11px]"></div>' : ''}
         <div class="overflow-x-auto"><table class="w-full text-sm">
           <thead class="text-xs text-zinc-500"><tr>
             <th class="px-3 py-1.5 text-left">Action</th><th class="px-3 py-1.5 text-left">CIDR/IP</th>${rulesHeadHtml()}<th class="px-3 py-1.5 text-left">Hết hạn</th><th class="px-3 py-1.5 text-left">Ghi chú</th><th></th>
@@ -341,6 +365,43 @@ Pages['providers/firewall'] = {
       });
     }
     wireProviderInputs();
+
+    // ---- Trạng thái reputation provider (bản firewall mới) ----
+    const drawProvStatus = (st) => {
+      const el = body.querySelector('#fw-prov-status');
+      if (!el) return;
+      if (!st) { el.innerHTML = '<span class="text-red-400">Không lấy được trạng thái provider.</span>'; return; }
+      const pill = {
+        ok: '<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Đang trả lời</span>',
+        unavailable: '<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-400 border border-red-500/30">KHÔNG LIÊN LẠC ĐƯỢC</span>',
+        unknown: '<span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-500/15 text-zinc-300 border border-zinc-500/30">Chưa hỏi lần nào</span>',
+        off: '<span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-500/15 text-zinc-400 border border-zinc-500/30">Tắt</span>',
+      }[st.state] || `<span class="text-zinc-300">${esc(String(st.state || '?'))}</span>`;
+      const since = st.since ? `<span class="text-zinc-500">từ ${esc(new Date(st.since * 1000).toLocaleString('vi-VN'))} (${esc(F.timeAgo(new Date(st.since * 1000).toISOString()))})</span>` : '';
+      const hint = {
+        unknown: 'frps chưa hỏi provider lần nào kể từ khi khởi động hoặc đổi cấu hình provider — sẽ có số liệu khi có kết nối mới.',
+        unavailable: 'IP đã có câu trả lời vẫn dùng câu cũ (tối đa 24 giờ). IP mới: theo Fail-open. Thường gặp: IP của frps bị chính blacklist chặn ở phía panel, sai API key (401), hoặc chứng chỉ tự ký mà chưa bật Insecure TLS.',
+        off: 'Firewall đang tắt hoặc chế độ provider = Tắt.',
+      }[st.state] || '';
+      el.innerHTML = `<div class="flex flex-wrap items-center gap-3">
+          ${pill} ${since}
+          <span class="text-zinc-500">Đã có câu trả lời: <b class="text-zinc-300">${Number(st.answered || 0).toLocaleString('vi-VN')}</b> IP</span>
+          <span class="text-zinc-500">Trong đó bị blacklist: <b class="${st.listed ? 'text-red-400' : 'text-zinc-300'}">${Number(st.listed || 0).toLocaleString('vi-VN')}</b></span>
+        </div>
+        ${st.lastError ? `<div class="mt-1.5 text-red-400">Lỗi gần nhất: <span class="font-mono">${esc(st.lastError)}</span></div>` : ''}
+        ${hint ? `<div class="mt-1.5 text-[11px] text-zinc-500">${hint}</div>` : ''}`;
+    };
+    const refreshProvStatus = async () => {
+      const el = body.querySelector('#fw-prov-status');
+      if (!el) return;
+      el.innerHTML = UI.spinner();
+      try { drawProvStatus(await API.providerFirewallProviderStatus(provider.id)); }
+      catch (err) { el.innerHTML = `<span class="text-red-400">Không lấy được trạng thái: ${esc(err.message)}</span>`; }
+    };
+    if (hasProviderApi) {
+      drawProvStatus(provStatus);
+      body.querySelector('#fw-prov-refresh')?.addEventListener('click', refreshProvStatus);
+    }
 
     body.querySelector('#fw-enabled')?.addEventListener('change', (e) => { snap.enabled = e.target.checked; });
     body.querySelector('#fw-controlport')?.addEventListener('change', (e) => { snap.controlPort = e.target.checked; });
@@ -455,11 +516,12 @@ Pages['providers/firewall'] = {
         if (hasAA) {
           snap._collectAA?.();                                        // gom số từ các ô nhập tự do
           payload.antiAttacker = snap.antiAttacker;
-          payload.domainRefreshSec = Number(snap.domainRefreshSec) || 0;
         }
+        if (hasDomains) payload.domainRefreshSec = Number(snap.domainRefreshSec) || 0;
         if (hasKernelBan) payload.kernelBan = snap.kernelBan;
         await API.putProviderFirewall(provider.id, payload);
         UI.toast('Đã lưu cấu hình firewall frps.', 'success');
+        if (hasProviderApi) refreshProvStatus();                      // đổi provider -> frps xóa cache, state về unknown
       } catch (err) { UI.toast('Lưu lỗi: ' + err.message, 'error'); }
       btn.disabled = false;
     });
@@ -547,8 +609,8 @@ Pages['providers/firewall'] = {
               <option value="deny" ${r.action !== 'allow' ? 'selected' : ''}>deny</option>
               <option value="allow" ${r.action === 'allow' ? 'selected' : ''}>allow</option>
             </select></label>
-          <label class="block"><span class="text-xs text-zinc-400">CIDR / IP${hasAA ? ' / tên miền' : ''} (trống = mọi IP)</span>${inp(r.cidr, 'name="cidr"', hasAA ? '1.2.3.0/24, ::1, 1.2.3.4, nha.duckdns.org' : '1.2.3.0/24, ::1, 1.2.3.4')}
-            ${hasAA ? '<span class="block text-[11px] text-zinc-500 mt-1">Nhập được <b>tên miền</b>: frps tự phân giải lại theo chu kỳ nên luật vẫn đúng khi IP đổi (nhà mạng động / DDNS).</span>' : ''}</label>
+          <label class="block"><span class="text-xs text-zinc-400">CIDR / IP${hasDomains ? ' / tên miền' : ''} (trống = mọi IP)</span>${inp(r.cidr, 'name="cidr"', hasDomains ? '1.2.3.0/24, ::1, 1.2.3.4, nha.duckdns.org' : '1.2.3.0/24, ::1, 1.2.3.4')}
+            ${hasDomains ? '<span class="block text-[11px] text-zinc-500 mt-1">Nhập được <b>tên miền</b>: frps tự phân giải lại theo chu kỳ nên luật vẫn đúng khi IP đổi (nhà mạng động / DDNS).</span>' : ''}</label>
           ${matchFields}
           <div class="grid grid-cols-2 gap-3">
             <label class="block"><span class="text-xs text-zinc-400">Thời hạn</span>
@@ -570,9 +632,10 @@ Pages['providers/firewall'] = {
           el.querySelector('#rule-ok').addEventListener('click', () => {
             const f = el.querySelector('#rule-form').elements;
             const rule = { ...r, action: f.action.value, cidr: f.cidr.value.trim(), note: f.note.value.trim() };
-            if (isNew) rule.port = f.port.value.trim();
-            if (hasAA && f.trusted) rule.trusted = f.trusted.checked;
-            else { rule.proxy = f.proxy.value.trim(); rule.user = f.user.value.trim(); }
+            if (isNew) {
+              rule.port = f.port.value.trim();
+              if (hasAA && f.trusted) rule.trusted = f.trusted.checked;
+            } else { rule.proxy = f.proxy.value.trim(); rule.user = f.user.value.trim(); }
             rule.expiresAt = f.dur.value === 'perm' ? 0 : Math.floor(Date.now() / 1000) + (Number(f.days.value) || 1) * 86400;
             if (index === -1) snap.rules.push(rule); else snap.rules[index] = rule;
             UI.closeModal(); drawRules();

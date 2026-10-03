@@ -101,5 +101,24 @@ window.Fmt = (() => {
     return `<span class="status-dot ${reachable ? 'bg-emerald-500' : 'bg-red-500'} inline-block"></span>`;
   }
 
-  return { escapeHtml, formatBytes, timeAgo, absTime, timeline, roleBadge, typeTag, statusPill, reachDot };
+  /**
+   * Tóm tắt 1 dòng cấu hình Secure Access của proxy (fork Meobaka). '' nếu đang tắt.
+   * frps KHÔNG bao giờ trả key — chỉ biết là proxy có khóa. type (tùy chọn) để bỏ "line" ở
+   * các loại không mang được dòng đầu (http/https/mc).
+   */
+  function secureSummary(s, type) {
+    if (!s || !s.enable) return '';
+    // Danh sách trống = bộ mặc định của FRPCustom (link, http, line); "http" = header + form + json.
+    let methods = Array.isArray(s.methods) && s.methods.length ? s.methods.slice() : ['link', 'http', 'line'];
+    if (type && ['http', 'https', 'mc'].includes(String(type).toLowerCase())) methods = methods.filter((m) => m !== 'line');
+    const NAMES = { link: 'link', basic: 'sign-in', header: 'header', form: 'form', json: 'json', bearer: 'bearer', http: 'header, form, json', line: 'dòng đầu' };
+    methods = methods.map((m) => NAMES[m] || m);
+    const hours = (Number(s.unlockSeconds) || 43200) / 3600;
+    const parts = [`title "${s.title || ''}"`, methods.join(', '), `mở khóa ${Number.isInteger(hours) ? hours : hours.toFixed(1)}h`];
+    if (Array.isArray(s.allowIPs) && s.allowIPs.length) parts.push(`${s.allowIPs.length} IP được phép`);
+    if (Array.isArray(s.trustedIPs) && s.trustedIPs.length) parts.push(`${s.trustedIPs.length} IP tin cậy`);
+    return parts.join(' · ');
+  }
+
+  return { escapeHtml, formatBytes, timeAgo, absTime, timeline, roleBadge, typeTag, statusPill, reachDot, secureSummary };
 })();

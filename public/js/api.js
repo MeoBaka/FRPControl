@@ -124,6 +124,7 @@ window.API = (() => {
     // Anti-Attack (fork)
     providerFirewallStatus: (id) => request('GET', `/monitor/${id}/firewall/status`),
     providerFirewallDomains: (id) => request('GET', `/monitor/${id}/firewall/domains`),
+    providerFirewallProviderStatus: (id) => request('GET', `/monitor/${id}/firewall/provider`),
     clearProviderFirewallBans: (id) => request('DELETE', `/monitor/${id}/firewall/bans`),
 
     // Node (frpc) — config file tổng

@@ -258,6 +258,19 @@ export async function providerFirewallStatus(req, res, next) {
   catch (err) { next(err); }
 }
 
+/** [frps · fork] Trạng thái reputation provider (ok / unavailable + lỗi gần nhất). KHÔNG cache: số liệu sống.
+ *  Trang Firewall dùng chính endpoint này để NHẬN DIỆN bản frps mới (config không có field nào phân biệt),
+ *  nên frps cũ trả 404 là chuyện bình thường -> trả { supported:false } thay vì lỗi (khỏi bẩn API Error Logs). */
+export async function providerFirewallProvider(req, res, next) {
+  const instance = await loadFrps(req, res);
+  if (!instance) return;
+  try { res.json({ supported: true, ...(await frps.getFirewallProvider(instance)) }); }
+  catch (err) {
+    if (err && err.upstreamStatus === 404) return res.json({ supported: false });
+    next(err);
+  }
+}
+
 /** [frps · fork] Tình trạng phân giải DNS của các rule đặt theo tên miền. */
 export async function providerFirewallDomains(req, res, next) {
   const instance = await loadFrps(req, res);

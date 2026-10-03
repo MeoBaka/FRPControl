@@ -79,6 +79,14 @@ export function getFirewall(instance) {
   return callFrpApi(instance, '/api/firewall');
 }
 
+/**
+ * [fork] Trạng thái reputation provider: { mode, state: off|unknown|ok|unavailable, since, answered, listed, lastError }.
+ * Chỉ có ở bản firewall mới (sau khi bỏ Anti-Attack); bản cũ trả 404.
+ */
+export function getFirewallProvider(instance) {
+  return callFrpApi(instance, '/api/firewall/provider');
+}
+
 /** [fork] Ghi cấu hình firewall của frps. */
 export function putFirewall(instance, body) {
   return callFrpApi(instance, '/api/firewall', { method: 'PUT', body });

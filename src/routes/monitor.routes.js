@@ -27,6 +27,7 @@ router.put('/:id/firewall', instanceCap('providers.update', 'update'), ctrl.putP
 // Anti-Attack (fork): trạng thái sống + DNS của rule tên miền + gỡ ban tự động.
 router.get('/:id/firewall/status', canView, ctrl.providerFirewallStatus);
 router.get('/:id/firewall/domains', canView, ctrl.providerFirewallDomains);
+router.get('/:id/firewall/provider', canView, ctrl.providerFirewallProvider);
 router.delete('/:id/firewall/bans', instanceCap('providers.update', 'update'), ctrl.clearProviderFirewallBans);
 
 // frpc — config

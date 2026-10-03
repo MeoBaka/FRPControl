@@ -9,6 +9,119 @@ const PROXY_TYPES = ['tcp', 'udp', 'http', 'https', 'tcpmux', 'stcp', 'sudp', 'x
 // KHÔNG ẩn type — chỉ hiện note cảnh báo (đỏ nếu node đặt là bản chuẩn, vàng nếu chưa rõ).
 const EXTENDED_PROXY_TYPES = ['xudp', 'tcp+udp', 'stcp+sudp', 'xtcp+xudp', 'mc', 'pe'];
 
+// ---- Secure Access (fork Meobaka): khóa proxy sau một key khách phải xuất trình ----
+// Khớp pkg/config/v1/proxy_secure.go + validation/proxy_secure.go của fork: frps tự kiểm key
+// (link ?title=key · HTTP header/field · dòng đầu TCP/1 datagram UDP), backend không thấy key.
+// Nhóm visitor (stcp/xtcp…) đã buộc Secret Key nên frps từ chối secure ở các loại đó.
+const SECURE_PROXY_TYPES = ['tcp', 'udp', 'http', 'https', 'tcpmux', 'tcp+udp', 'mc', 'pe'];
+// "line" không dùng được ở http/https (frps chỉ thấy HTTP request / luồng TLS) và mc (định tuyến theo hostname handshake).
+const secureLineApplies = (type) => !['http', 'https', 'mc'].includes(type);
+// Cách xuất trình key (FRPCustom 1.10.83+): link, basic, header, form, json, bearer, line.
+// "http" = header + form + json (tên gộp của bản đầu). Danh sách trống = link, http, line — basic/bearer chỉ bật khi ghi rõ.
+const SECURE_DEFAULT_METHODS = ['link', 'http', 'line'];
+const SECURE_UNLOCK_PRESETS = [[0, 'Mặc định (12 giờ)'], [3600, '1 giờ'], [21600, '6 giờ'], [43200, '12 giờ'], [86400, '1 ngày'], [604800, '7 ngày'], [2592000, '30 ngày']];
+// Header mà chính HTTP phụ thuộc — frps gỡ header title trước khi forward nên không được trùng.
+const SECURE_RESERVED_TITLES = ['host', 'cookie', 'connection', 'content-length', 'content-type', 'transfer-encoding'];
+// Bỏ ký tự dễ nhầm (0/O, 1/l/I) để key đọc/chép tay vẫn đúng và không cần escape trong URL.
+const SECURE_KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+function secureGenerateKey(len = 20) {
+  const bytes = new Uint32Array(len);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => SECURE_KEY_ALPHABET[b % SECURE_KEY_ALPHABET.length]).join('');
+}
+/** IP đơn hoặc CIDR (v4/v6) — kiểm sơ bộ phía client; frpc vẫn validate lại bằng netip. */
+function secureIsIpOrCidr(str) {
+  const m = String(str).trim().match(/^([^/]+)(?:\/(\d{1,3}))?$/);
+  if (!m) return false;
+  const host = m[1];
+  const bits = m[2] === undefined ? null : Number(m[2]);
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) return v4.slice(1).every((o) => Number(o) <= 255) && (bits === null || bits <= 32);
+  if (!host.includes(':') || !/^[0-9a-fA-F:.]+$/.test(host)) return false;
+  if ((host.match(/::/g) || []).length > 1) return false;
+  const groups = host.split(':');
+  if (groups.length < 3 || groups.length > 8) return false;
+  if (!host.includes('::') && groups.length !== 8 && !groups[groups.length - 1].includes('.')) return false;
+  if (!groups.every((gp, i) => gp === '' || /^[0-9a-fA-F]{1,4}$/.test(gp) || (i === groups.length - 1 && /^\d{1,3}(\.\d{1,3}){3}$/.test(gp)))) return false;
+  return bits === null || bits <= 128;
+}
+/** Icon chìa khóa cạnh tên proxy store đang bật Secure Access (tooltip = tóm tắt). */
+function secureIcon(p) {
+  const sec = p && p.def ? (p.def[p.def.type] || {}).secure : null;
+  if (!sec || !sec.enable) return '';
+  return ` <i class="fa-solid fa-key text-amber-400 text-[11px] align-middle" title="Secure Access — ${Fmt.escapeHtml(Fmt.secureSummary(sec, p.def.type))}"></i>`;
+}
+/**
+ * Ô "Secure" trong bảng proxy: công tắc bật/tắt nhanh Secure Access của proxy store.
+ * Tắt chỉ đổi secure.enable -> title/key vẫn nằm trong store để bật lại ngay (frpc không validate secure khi tắt).
+ * extraAttrs: thuộc tính thêm vào nút (vd data-nid ở chế độ Tất cả node).
+ */
+function secureCell(p, canUpdate, variant, extraAttrs = '') {
+  const F = Fmt;
+  if (!p.isStore) return '<span class="text-zinc-600 cursor-help" title="Proxy trong file config tĩnh — sửa trực tiếp trong config của frpc">—</span>';
+  const type = (p.def && p.def.type) || p.type;
+  if (variant === 'standard') return '<span class="text-zinc-600 cursor-help" title="Node đặt là frp chuẩn — Secure Access chỉ có ở FRPCustom (fork Meobaka)">—</span>';
+  if (!SECURE_PROXY_TYPES.includes(type)) {
+    const why = ['stcp', 'sudp', 'xtcp', 'xudp', 'stcp+sudp', 'xtcp+xudp'].includes(type) ? ' — loại này đã bắt buộc Secret Key' : '';
+    return `<span class="text-zinc-600 cursor-help" title="${F.escapeHtml(`Loại ${type} không dùng Secure Access${why}`)}">—</span>`;
+  }
+  const sec = ((p.def && p.def[type]) || {}).secure || {};
+  const on = Boolean(sec.enable);
+  const ready = Boolean(sec.title && sec.key);
+  const tip = on
+    ? `Secure Access đang BẬT — ${F.secureSummary(sec, type)}${canUpdate ? ' · bấm để tắt' : ''}`
+    : (ready ? `Secure Access đang TẮT (đã có key "${sec.title}")${canUpdate ? ' · bấm để bật' : ''}` : `Chưa cấu hình Secure Access${canUpdate ? ' · bấm để thiết lập key' : ''}`);
+  if (!canUpdate) {
+    return `<span class="text-[11px] px-2 py-0.5 rounded-full cursor-help ${on ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30' : 'bg-zinc-600/20 text-zinc-400'}" title="${F.escapeHtml(tip)}">${on ? 'Bật' : 'Tắt'}</span>`;
+  }
+  return `<button type="button" data-sec-toggle="${F.escapeHtml(p.name)}" ${extraAttrs} role="switch" aria-checked="${on}" title="${F.escapeHtml(tip)}" class="align-middle relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${on ? 'bg-amber-500' : 'bg-zinc-600'}"><span class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${on ? 'translate-x-4' : 'translate-x-1'}"></span></button>${!on && !ready ? ' <i class="fa-solid fa-gear text-[10px] text-zinc-500 align-middle" title="Chưa có key — bấm công tắc để thiết lập"></i>' : ''}`;
+}
+/**
+ * Bật/tắt Secure Access của 1 proxy store. Đọc định nghĩa MỚI NHẤT từ frpc rồi chỉ đổi secure.enable.
+ * Chưa có title/key -> mở form ngay mục Secure Access (form tự điền title "auth" + key ngẫu nhiên).
+ * Trả về định nghĩa đã lưu, hoặc null nếu người dùng hủy / chuyển sang form.
+ */
+async function toggleSecure(nodeId, name, variant, ctx) {
+  const def = await API.getStoreProxy(nodeId, name);
+  const type = def.type;
+  const inner = def[type] || {};
+  const sec = inner.secure || {};
+  const cur = Boolean(sec.enable);
+  if (!cur && !(sec.title && sec.key)) {
+    openProxyForm(nodeId, 'edit', def, variant, { ...ctx, focusSecure: true });
+    return null;
+  }
+  const msg = cur
+    ? `Tắt Secure Access cho "${name}"?\n\nProxy sẽ MỞ cho mọi người, không cần key nữa. Title và key vẫn được giữ để bật lại.`
+    : `Bật Secure Access cho "${name}"?\n\nKhách chưa mở khóa (và không nằm trong Trusted IPs) sẽ bị chặn. frpc nạp lại proxy nên kết nối đang mở có thể bị ngắt. Key: title "${sec.title}".`;
+  if (!confirm(msg)) return null;
+  const next = { ...def, [type]: { ...inner, secure: { ...sec, enable: !cur } } };
+  await API.updateStoreProxy(nodeId, name, next);
+  // Đọc lại từ frpc: bản FRPCustom cũ (trước Secure Access) có thể lặng lẽ bỏ trường "secure" ->
+  // tuyệt đối không được báo "đã khóa" khi proxy thực ra vẫn mở.
+  const saved = await API.getStoreProxy(nodeId, name);
+  const savedOn = Boolean(((saved && saved[saved.type || type]) || {}).secure?.enable);
+  if (savedOn !== !cur) {
+    throw new Error(!cur
+      ? `frpc của node này KHÔNG lưu Secure Access — có thể là FRPCustom cũ chưa hỗ trợ. Proxy "${name}" vẫn đang MỞ, hãy cập nhật frpc.`
+      : `frpc vẫn báo Secure Access đang bật cho "${name}" — thử tải lại trang.`);
+  }
+  UI.toast(cur ? `Đã tắt Secure Access cho "${name}".` : `Đã bật Secure Access cho "${name}".`, 'success');
+  return saved;
+}
+/** Copy vào clipboard; navigator.clipboard chỉ có trên https/localhost nên có đường lùi execCommand. */
+async function secureCopy(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+    }
+    UI.toast('Đã copy.', 'success');
+  } catch { UI.toast('Copy thất bại.', 'error'); }
+}
+
 // Giải thích ngắn cho từng loại proxy (hiện dưới ô Type trong form)
 const PROXY_TYPE_INFO = {
   tcp: { icon: 'fa-plug', title: 'TCP — chuyển tiếp cổng TCP', desc: 'frps mở <b>Remote Port</b> công khai; mọi kết nối tới cổng đó được đẩy về dịch vụ local (localIP:localPort). Hợp SSH, database, API, game… bất kỳ dịch vụ TCP nào.' },
@@ -212,7 +325,7 @@ async function renderProxies(body, node, fresh) {
     ],
   });
 
-  const HEADERS = [bulk.th(), 'Tên', 'Loại', 'Trạng thái', 'URL Local', { label: 'URL Remote', align: 'right' }, 'Source', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
+  const HEADERS = [bulk.th(), 'Tên', 'Loại', 'Trạng thái', 'Secure', 'URL Local', { label: 'URL Remote', align: 'right' }, 'Source', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
   const rowHtml = (p) => {
     const loc = localOf(p); const rem = remoteOf(p);
     const nameCell = p.isStore
@@ -220,9 +333,10 @@ async function renderProxies(body, node, fresh) {
       : `<span class="font-medium">${F.escapeHtml(p.name)}</span>`;
     return `<tr class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
       ${p.isStore ? bulk.td(p.name) : '<td class="px-3 py-2"></td>'}
-      <td class="px-3 py-2">${nameCell}</td>
+      <td class="px-3 py-2">${nameCell}${secureIcon(p)}</td>
       <td class="px-3 py-2">${F.typeTag(p.type)}</td>
       <td class="px-3 py-2">${F.statusPill(p.status)}</td>
+      <td class="px-3 py-2 whitespace-nowrap">${secureCell(p, canUpdate, variant)}</td>
       <td class="px-3 py-2">${cell(loc.url, loc.text)}</td>
       <td class="px-3 py-2 text-right">${cell(rem.url, rem.text)}</td>
       <td class="px-3 py-2 text-xs text-zinc-500">${F.escapeHtml(p.source || '—')}</td>
@@ -276,10 +390,30 @@ async function renderProxies(body, node, fresh) {
   body.querySelector('#f-source').addEventListener('change', (e) => { state.source = e.target.value; draw(); });
   body.querySelector('#types').addEventListener('click', (e) => { const b = e.target.closest('[data-type]'); if (!b) return; state.type = b.dataset.type; body.querySelector('#types').innerHTML = typeHtml(); draw(); });
   body.querySelector('#chips').addEventListener('click', (e) => { const b = e.target.closest('[data-status]'); if (!b) return; state.status = b.dataset.status; body.querySelector('#chips').innerHTML = chipsHtml(); draw(); });
-  body.querySelector('#add-proxy')?.addEventListener('click', () => openProxyForm(node.id, 'create', null, variant));
-  body.querySelector('#add-proxy-empty')?.addEventListener('click', () => openProxyForm(node.id, 'create', null, variant));
+  // Ngữ cảnh cho khối Secure Access: host frps + remote_addr live của proxy (để dựng link mở khóa).
+  const formCtx = (name) => ({ frpsHost, remoteAddr: (rows0.find((x) => x.name === name) || {}).remoteAddr || '' });
+  body.querySelector('#add-proxy')?.addEventListener('click', () => openProxyForm(node.id, 'create', null, variant, formCtx()));
+  body.querySelector('#add-proxy-empty')?.addEventListener('click', () => openProxyForm(node.id, 'create', null, variant, formCtx()));
 
   body.addEventListener('click', async (e) => {
+    const sbtn = e.target.closest('[data-sec-toggle]');
+    if (sbtn) {
+      const name = sbtn.dataset.secToggle;
+      sbtn.disabled = true;
+      try {
+        const next = await toggleSecure(node.id, name, variant, formCtx(name));
+        if (next) {
+          const listDef = storeByName.get(name);
+          if (listDef) Object.assign(listDef, next); // rows0 giữ cùng tham chiếu -> icon chìa khóa cạnh tên cũng cập nhật
+          const p = rows0.find((x) => x.name === name);
+          const tr = sbtn.closest('tr');
+          if (p && tr) { tr.outerHTML = rowHtml(p); bulk.sync(); }
+          return;
+        }
+      } catch (err) { UI.toast('Lỗi Secure Access: ' + err.message, 'error'); }
+      sbtn.disabled = false;
+      return;
+    }
     const tog = e.target.closest('[data-toggle]');
     if (tog) {
       const name = tog.dataset.toggle;
@@ -299,7 +433,7 @@ async function renderProxies(body, node, fresh) {
       return;
     }
     const edit = e.target.closest('[data-edit]');
-    if (edit) { try { const def = await API.getStoreProxy(node.id, edit.dataset.edit); openProxyForm(node.id, 'edit', def, variant); } catch (err) { UI.toast('Không lấy được: ' + err.message, 'error'); } return; }
+    if (edit) { try { const def = await API.getStoreProxy(node.id, edit.dataset.edit); openProxyForm(node.id, 'edit', def, variant, formCtx(edit.dataset.edit)); } catch (err) { UI.toast('Không lấy được: ' + err.message, 'error'); } return; }
     const del = e.target.closest('[data-del]');
     if (del) { if (!confirm(`Xóa proxy "${del.dataset.del}" khỏi store?`)) return; try { await API.deleteStoreProxy(node.id, del.dataset.del); UI.toast('Đã xóa.', 'success'); App.rerender(); } catch (err) { UI.toast('Xóa lỗi: ' + err.message, 'error'); } }
   });
@@ -308,7 +442,7 @@ async function renderProxies(body, node, fresh) {
   const openName = sessionStorage.getItem('open.storeProxy');
   if (openName) {
     sessionStorage.removeItem('open.storeProxy');
-    try { const def = await API.getStoreProxy(node.id, openName); openProxyForm(node.id, 'edit', def, variant); }
+    try { const def = await API.getStoreProxy(node.id, openName); openProxyForm(node.id, 'edit', def, variant, formCtx(openName)); }
     catch (err) {
       if (err.data?.upstreamStatus === 404 || /404/.test(err.message)) UI.toast(`Proxy "${openName}" là config tĩnh (không nằm trong store).`, 'info');
       else UI.toast('Không mở được proxy: ' + err.message, 'error');
@@ -374,12 +508,13 @@ async function renderAllProxies(body, nodes, fresh) {
     && (state.type === 'ALL' || String(p.type).toUpperCase() === state.type)
     && (!state.q || p.name.toLowerCase().includes(state.q) || remoteText(p).toLowerCase().includes(state.q)));
 
-  const HEADERS = ['Node', 'Tên', 'Loại', 'Trạng thái', { label: 'Remote', align: 'right' }, 'Source', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
+  const HEADERS = ['Node', 'Tên', 'Loại', 'Trạng thái', 'Secure', { label: 'Remote', align: 'right' }, 'Source', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
   const rowHtml = (p) => `<tr data-nid="${F.escapeHtml(p._iid)}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
     <td class="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap">${F.escapeHtml(p._iname || '')}</td>
-    <td class="px-3 py-2 font-medium">${F.escapeHtml(p.name)}</td>
+    <td class="px-3 py-2 font-medium">${F.escapeHtml(p.name)}${secureIcon(p)}</td>
     <td class="px-3 py-2">${F.typeTag(p.type)}</td>
     <td class="px-3 py-2">${F.statusPill(p.status)}</td>
+    <td class="px-3 py-2 whitespace-nowrap">${secureCell(p, canUpdate, (Store.getInstance(p._iid)?.frpVariant) || 'extended', `data-nid="${F.escapeHtml(p._iid)}"`)}</td>
     <td class="px-3 py-2 text-right font-mono text-xs text-zinc-300">${F.escapeHtml(remoteText(p))}</td>
     <td class="px-3 py-2 text-xs text-zinc-500">${F.escapeHtml(p.source || '—')}</td>
     <td class="px-3 py-2 text-xs text-red-400">${F.escapeHtml(p.err || '')}</td>
@@ -421,6 +556,24 @@ async function renderAllProxies(body, nodes, fresh) {
   const variantOf = (id) => (Store.getInstance(id)?.frpVariant) || 'extended';
   body.addEventListener('click', async (e) => {
     const tr = e.target.closest('tr'); const nid = tr && tr.dataset.nid;
+    const sbtn = e.target.closest('[data-sec-toggle]');
+    if (sbtn) {
+      const name = sbtn.dataset.secToggle; const snid = sbtn.dataset.nid;
+      const row = mi.combined().find((x) => x._iid === snid && x.name === name) || {};
+      sbtn.disabled = true;
+      try {
+        const next = await toggleSecure(snid, name, variantOf(snid), { frpsHost: row._sa || '', remoteAddr: row.remoteAddr || '' });
+        if (next) {
+          const listDef = mi.results[snid]?.data?.store?.proxies?.find((d) => d.name === name);
+          if (listDef) Object.assign(listDef, next);
+          const fresh = mi.combined().find((x) => x._iid === snid && x.name === name);
+          if (fresh && tr) tr.outerHTML = rowHtml(fresh);
+          return;
+        }
+      } catch (err) { UI.toast('Lỗi Secure Access: ' + err.message, 'error'); }
+      sbtn.disabled = false;
+      return;
+    }
     const tog = e.target.closest('[data-toggle]');
     if (tog) {
       const name = tog.dataset.toggle; const tnid = tog.dataset.nid;
@@ -438,14 +591,22 @@ async function renderAllProxies(body, nodes, fresh) {
       return;
     }
     const edit = e.target.closest('[data-edit]');
-    if (edit) { try { const def = await API.getStoreProxy(nid, edit.dataset.edit); openProxyForm(nid, 'edit', def, variantOf(nid)); } catch (err) { UI.toast('Không lấy được: ' + err.message, 'error'); } return; }
+    if (edit) {
+      try {
+        const def = await API.getStoreProxy(nid, edit.dataset.edit);
+        const row = mi.combined().find((x) => x._iid === nid && x.name === edit.dataset.edit) || {};
+        openProxyForm(nid, 'edit', def, variantOf(nid), { frpsHost: row._sa || '', remoteAddr: row.remoteAddr || '' });
+      } catch (err) { UI.toast('Không lấy được: ' + err.message, 'error'); }
+      return;
+    }
     const del = e.target.closest('[data-del]');
     if (del) { if (!confirm(`Xóa proxy "${del.dataset.del}" khỏi store của node này?`)) return; try { await API.deleteStoreProxy(nid, del.dataset.del); UI.toast('Đã xóa.', 'success'); App.rerender(); } catch (err) { UI.toast('Xóa lỗi: ' + err.message, 'error'); } }
   });
 }
 
 // ---------------- Form thêm/sửa proxy (ảnh 7) ----------------
-function openProxyForm(nodeId, mode, existingDef, variant = 'extended') {
+// ctx (tùy chọn): { frpsHost, remoteAddr } — chỉ để dựng link mở khóa trong khối Secure Access.
+function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}) {
   const F = Fmt;
   const editing = mode === 'edit';
   // Luôn hiện đủ mọi type; nếu type đang sửa lạ (không có trong PROXY_TYPES) vẫn thêm để hiển thị.
@@ -467,6 +628,16 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended') {
   const enable0 = editing ? inner0.enabled !== false : true; // mặc định bật
   const plugin0 = inner0.plugin || {};
   const backendMode0 = (plugin0 && plugin0.type) ? 'plugin' : 'direct';
+  // Secure Access: methods rỗng = bộ mặc định (link, header, form, json, line); "http" = header + form + json.
+  const secure0 = inner0.secure || {};
+  const secMethods0 = Array.isArray(secure0.methods) && secure0.methods.length ? secure0.methods : SECURE_DEFAULT_METHODS;
+  const secHas0 = (m) => secMethods0.includes(m) || (['header', 'form', 'json'].includes(m) && secMethods0.includes('http'));
+  const secCheck = (name, on, label, hint) => `<label class="flex items-start gap-2 cursor-pointer"><input type="checkbox" name="${name}" ${on ? 'checked' : ''} class="mt-0.5 rounded bg-zinc-800 border-zinc-700"/><span>${label}<span class="block text-[11px] text-zinc-500">${hint}</span></span></label>`;
+  const secUnlock0 = Number(secure0.unlockSeconds) || 0;
+  const secSpam0 = secure0.antiSpam || {};
+  // Giá trị đặt trong file config mà không trùng preset nào vẫn phải hiện ra.
+  const secUnlockOptions = (SECURE_UNLOCK_PRESETS.some(([v]) => v === secUnlock0) ? SECURE_UNLOCK_PRESETS : [...SECURE_UNLOCK_PRESETS, [secUnlock0, `${secUnlock0} giây`]])
+    .map(([v, label]) => `<option value="${v}" ${v === secUnlock0 ? 'selected' : ''}>${label}</option>`).join('');
 
   const input = (label, name, value = '', opts = {}) => `
     <div class="${opts.full ? 'col-span-2' : ''}">
@@ -610,6 +781,78 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended') {
         <p class="text-[11px] text-zinc-500 mt-2">Chọn <b>Plugin</b> để frpc tự xử lý (http2https, socks5, static_file…) thay vì chuyển tới local — khi đó bỏ qua Local IP/Port.</p>
       </div>
 
+      <details id="secure-options" class="rounded-lg border border-zinc-800 p-3 ${SECURE_PROXY_TYPES.includes(type0) ? '' : 'hidden'}" ${secure0.enable ? 'open' : ''}>
+        <summary class="text-sm text-zinc-300 cursor-pointer">Secure Access ${UI.help('secure-access')}
+          <span id="secure-badge" class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30 ${secure0.enable ? '' : 'hidden'}">đang bật</span></summary>
+        <div class="mt-3 space-y-3">
+          <label class="flex items-start gap-2 text-sm text-zinc-300 cursor-pointer">
+            <input type="checkbox" name="secureEnable" ${secure0.enable ? 'checked' : ''} class="mt-0.5 rounded bg-zinc-800 border-zinc-700"/>
+            <span>Bật Secure Access
+              <span class="block text-[11px] text-zinc-500 mt-0.5">Khách phải xuất trình key trước khi frps chuyển bất cứ thứ gì tới backend; ai không có key bị từ chối. Backend không bao giờ thấy key.</span></span>
+          </label>
+          <div id="secure-fields" class="space-y-3 ${secure0.enable ? '' : 'hidden'}">
+            <div class="grid grid-cols-2 gap-3">
+              ${input('Custom Title *', 'secureTitle', secure0.title || '', { ph: 'auth  ·  dangnhap', hint: 'Tên mà key đi kèm: header, query, field form, tiền tố dòng. 1-64 ký tự chữ/số/-/_.' })}
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Key *</label>
+                <div class="flex gap-1.5">
+                  <input name="secureKey" type="password" autocomplete="new-password" value="${F.escapeHtml(secure0.key || '')}" placeholder="6-256 ký tự"
+                    class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm font-mono focus:border-brand-500 focus:outline-none" />
+                  <button type="button" id="secure-key-show" title="Hiện/ẩn key" class="px-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800"><i class="fa-solid fa-eye"></i></button>
+                  <button type="button" id="secure-key-gen" title="Tạo key ngẫu nhiên 20 ký tự" class="px-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800 text-xs whitespace-nowrap">Tạo key</button>
+                </div>
+                <p class="text-[11px] text-zinc-500 mt-1">Bí mật khách phải biết. Không khoảng trắng đầu/cuối, không ký tự điều khiển.</p>
+              </div>
+            </div>
+
+            <div>
+              <div class="text-xs text-zinc-400 mb-1.5">Cách xuất trình key <span class="text-zinc-600">— phải bật ít nhất 1</span></div>
+              <div class="text-[11px] text-zinc-500 mb-1">Mở khóa</div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm text-zinc-300">
+                ${secCheck('secureMethodLink', secHas0('link'), 'Link <span class="font-mono text-[11px] text-zinc-500">?title=key</span>', 'Mở 1 lần để mở khóa IP')}
+                ${secCheck('secureMethodBasic', secHas0('basic'), 'Sign-in prompt', 'Hộp đăng nhập của trình duyệt: user = title, pass = key · script: curl -u')}
+                <div id="secure-line-wrap" class="${secureLineApplies(type0) ? '' : 'hidden'}">${secCheck('secureMethodLine', secHas0('line'), 'First line', 'Dòng đầu TCP / datagram UDP — client tự viết')}</div>
+              </div>
+              <div class="text-[11px] text-zinc-500 mt-2.5 mb-1">Trong request HTTP</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm text-zinc-300">
+                ${secCheck('secureMethodHeader', secHas0('header'), 'Header', '<span class="font-mono">title: key</span>, mọi method')}
+                ${secCheck('secureMethodForm', secHas0('form'), 'POST form', '<span class="font-mono">title=key</span> trong form')}
+                ${secCheck('secureMethodJSON', secHas0('json'), 'POST JSON', 'field <span class="font-mono">title</span> trong JSON')}
+                ${secCheck('secureMethodBearer', secHas0('bearer'), 'Bearer token', '<span class="font-mono">Authorization: Bearer key</span> — cho API client')}
+              </div>
+              <p class="text-[11px] text-zinc-500 mt-1.5">Sign-in prompt, Bearer token, hoặc chỉ chọn một phần Header / POST form / POST JSON cần frps <b>FRPCustom 1.10.83+</b>. frps cũ hơn thì frpc dừng proxy này và báo cần cập nhật frps (không mở proxy mà không khóa).</p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Thời gian mở khóa (Unlock)</label>
+                <select name="secureUnlockSeconds" class="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none">${secUnlockOptions}</select>
+                <p class="text-[11px] text-zinc-500 mt-1">IP đã mở khóa bằng link/HTTP được vào trong bao lâu.</p>
+              </div>
+              <div class="hidden sm:block"></div>
+              ${input('Allowed IPs (cách nhau dấu phẩy)', 'secureAllowIPs', (secure0.allowIPs || []).join(', '), { ph: '1.2.3.4, 10.0.0.0/8', hint: 'Nếu đặt: CHỈ các IP này được kết nối — và vẫn cần key.' })}
+              ${input('Trusted IPs (cách nhau dấu phẩy)', 'secureTrustedIPs', (secure0.trustedIPs || []).join(', '), { ph: '1.2.3.4', hint: 'Các IP này vào thẳng, không cần key.' })}
+            </div>
+
+            <div>
+              <div class="text-xs text-zinc-400 mb-1.5">Chống spam <span class="text-zinc-600">— để trống = mặc định; -1 = tắt kiểm tra đó</span></div>
+              <div class="grid grid-cols-3 gap-3">
+                ${input('Sai key tối đa', 'secureMaxFailures', secSpam0.maxFailures ?? '', { type: 'number', ph: '5' })}
+                ${input('Lượt thử / phút', 'secureMaxAttemptsPerMinute', secSpam0.maxAttemptsPerMinute ?? '', { type: 'number', ph: '30' })}
+                ${input('Ban (giây)', 'secureBanSeconds', secSpam0.banSeconds ?? '', { type: 'number', ph: '600' })}
+              </div>
+            </div>
+
+            <div id="secure-usage"></div>
+          </div>
+          <div class="rounded-lg border p-2.5 text-[11px] leading-relaxed ${variant === 'standard' ? 'bg-red-900/30 border-red-700/60 text-red-300' : 'bg-amber-900/20 border-amber-700/50 text-amber-300'}">
+            ${variant === 'standard'
+              ? 'Node này đang đặt là <b>frp chuẩn/cũ</b> — frpc sẽ <b>không nhận</b> cấu hình <span class="font-mono">secure</span>. Cần fork Meobaka có Secure Access.'
+              : 'Cần fork Meobaka có Secure Access ở <b>cả frpc lẫn frps</b>. frpc từ chối chạy proxy khóa trên frps không hỗ trợ (bản cũ sẽ lặng lẽ mở proxy không khóa). Không dùng chung với <b>Load Balancer group</b>.'}
+          </div>
+        </div>
+      </details>
+
       <details class="rounded-lg border border-zinc-800 p-3">
         <summary class="text-sm text-zinc-300 cursor-pointer">Transport ${UI.help('transport')}</summary>
         <div class="grid grid-cols-2 gap-3 mt-3">
@@ -723,17 +966,130 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended') {
         rootEl.querySelector('#nat-options').classList.toggle('hidden', !['xtcp', 'xudp', 'xtcp+xudp'].includes(t));
         // Forced Hosts: chỉ pe (Bedrock).
         rootEl.querySelector('#pe-options').classList.toggle('hidden', t !== 'pe');
+        // Secure Access: chỉ các type public; "First line" ẩn ở http/https/mc.
+        rootEl.querySelector('#secure-options').classList.toggle('hidden', !SECURE_PROXY_TYPES.includes(t));
+        rootEl.querySelector('#secure-line-wrap').classList.toggle('hidden', !secureLineApplies(t));
+        drawSecureUsage();
       });
+
+      // ---- Secure Access: link mở khóa + lệnh mẫu, cập nhật theo field đang nhập ----
+      let secureUsageValues = [];
+      const fv = (n) => (form.elements[n]?.value ?? '').trim();
+      function drawSecureUsage() {
+        const box = rootEl.querySelector('#secure-usage');
+        if (!box) return;
+        const t = form.elements.type.value;
+        const lineOk = secureLineApplies(t);
+        const title = fv('secureTitle') || '<title>';
+        const rawKey = form.elements.secureKey.value;
+        const key = rawKey || '<key>';
+        const masked = rawKey ? '••••••' : '<key>'; // key chỉ hiện dạng che; Copy mới đưa key thật vào clipboard
+        const domains = fv('customDomains').split(',').map((x) => x.trim()).filter(Boolean);
+        const domain = domains[0] || (fv('subdomain') ? `${fv('subdomain')}.<subdomain-host>` : '<domain>');
+        const rp = fv('remotePort');
+        const live = String(ctx.remoteAddr || '').match(/^(.*):(\d+)$/);
+        // Nơi khách mở link: http/https/tcpmux theo domain; mc theo hostname trên cổng game;
+        // loại còn lại ở chính cổng public (udp/pe: frps mở thêm listener TCP cùng số cổng).
+        let base;
+        if (['http', 'https', 'tcpmux'].includes(t)) base = `http://${domain}`;
+        else if (t === 'mc') base = `http://${domain}:${rp && rp !== '0' ? rp : '<remote-port>'}`;
+        else {
+          const host = (live && live[1]) || ctx.frpsHost || '<frps-address>';
+          const port = rp && rp !== '0' ? rp : ((live && live[2]) || '<remote-port>');
+          base = `http://${host}:${port}`;
+        }
+        const tunnel = t === 'tcpmux' ? 'curl -p -x http://<frps-address>:<tcpmux-port> ' : '';
+        const tlsPlugin = form.elements.backendMode?.value === 'plugin' && /^(https2http|https2https|tls2raw)$/.test(form.elements.pluginType?.value || '');
+        const items = [];
+        if (form.elements.secureMethodLink.checked) {
+          const link = (k) => (tunnel ? `${tunnel}"${base}/?${title}=${k}"` : `${base}/?${title}=${k}`);
+          items.push(['Link', link(masked), link(encodeURIComponent(key))]);
+        }
+        const curl = (args) => `curl ${t === 'tcpmux' ? '-p -x http://<frps-address>:<tcpmux-port> ' : ''}${args}`;
+        const add = (label, cmd) => items.push([label, cmd(masked), cmd(key)]);
+        if (form.elements.secureMethodBasic.checked) {
+          // Trình duyệt tự hiện hộp đăng nhập ở địa chỉ này; script truyền cùng cặp user/pass.
+          items.push(['Sign-in prompt', `${base}/  (user: ${title}, pass: ${masked})`, `${base}/`]);
+          add('Sign-in (script)', (k) => curl(`-u "${title}:${k}" ${base}/`));
+        }
+        if (form.elements.secureMethodHeader.checked) add('Header', (k) => curl(`-H "${title}: ${k}" ${base}/`));
+        if (form.elements.secureMethodForm.checked) add('POST form', (k) => curl(`-d "${title}=${k}" ${base}/`));
+        if (form.elements.secureMethodJSON.checked) add('POST JSON', (k) => curl(`-H "Content-Type: application/json" -d '{"${title}":"${k}"}' ${base}/`));
+        if (form.elements.secureMethodBearer.checked) add('Bearer token', (k) => curl(`-H "Authorization: Bearer ${k}" ${base}/`));
+        if (form.elements.secureMethodLine.checked && lineOk) {
+          items.push([['udp', 'pe'].includes(t) ? 'UDP datagram' : 'First line', `${title}: ${masked}`, `${title}: ${key}`]);
+        }
+        const note = {
+          http: 'Link và Sign-in prompt mở khóa IP của bạn (link đặt thêm cookie); app có thể gửi Header hoặc Bearer token ở mọi request thay cho mở khóa.',
+          https: 'TLS đi xuyên qua frps nguyên vẹn, nên phải mở link bằng http:// thường trên cổng HTTP của frps trước (frps cần vhostHTTPPort, hoặc dùng Trusted IPs).',
+          udp: 'Mở link (frps trả lời qua TCP trên cùng số cổng) hoặc gửi dòng trên thành 1 datagram, rồi kết nối như thường.',
+          pe: 'Mở link (frps trả lời qua TCP trên cùng số cổng) hoặc gửi dòng trên thành 1 datagram, rồi vào game như thường.',
+          tcpmux: 'Key đi bên trong tunnel CONNECT; khi IP đã mở khóa thì kết nối như thường.',
+          mc: 'Mở link bằng đúng hostname người chơi nhập trong game, rồi vào server như thường.',
+        }[t] || 'Mở khóa xong, mọi app từ IP đó (game, RDP, SSH…) kết nối như thường trong suốt thời gian Unlock. Request mang Bearer token thì đi thẳng tới backend (đã gỡ token) — dành cho API client.';
+        const noteFull = form.elements.secureMethodBearer.checked && tlsPlugin
+          ? `${note} <span class="text-amber-400">Proxy này dùng plugin TLS nên frps chỉ thấy luồng mã hóa: Bearer token (đi thẳng tới backend) không dùng được qua https. Hãy mở khóa IP bằng request http:// thường tới cổng này, hoặc dùng Trusted IPs.</span>`
+          : note;
+        secureUsageValues = items.map((it) => it[2]);
+        box.innerHTML = items.length ? `<div class="rounded-lg bg-zinc-800/40 border border-zinc-700/60 p-3 space-y-2">
+            <div class="text-xs font-medium text-zinc-200">Khách vào bằng cách nào</div>
+            ${items.map(([label, display], i) => `<div class="grid grid-cols-[92px_1fr_auto] items-center gap-2">
+              <span class="text-[11px] text-zinc-400">${label}</span>
+              <code class="font-mono text-[11px] text-zinc-200 break-all">${F.escapeHtml(display)}</code>
+              <button type="button" data-secure-copy="${i}" class="text-xs px-2 py-1 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800">Copy</button>
+            </div>`).join('')}
+            <div class="text-[11px] text-zinc-500">${noteFull}</div>
+          </div>` : '<p class="text-[11px] text-amber-400">Chưa bật cách xuất trình key nào — frpc sẽ không lưu được proxy này.</p>';
+      }
+      form.elements.secureEnable.addEventListener('change', () => {
+        const on = form.elements.secureEnable.checked;
+        rootEl.querySelector('#secure-fields').classList.toggle('hidden', !on);
+        rootEl.querySelector('#secure-badge').classList.toggle('hidden', !on);
+        // Bật lần đầu -> để lại một cấu hình chạy được thay vì 2 ô bắt buộc trống.
+        if (on) {
+          if (!fv('secureTitle')) form.elements.secureTitle.value = 'auth';
+          if (!form.elements.secureKey.value) form.elements.secureKey.value = secureGenerateKey();
+        }
+        drawSecureUsage();
+      });
+      rootEl.querySelector('#secure-key-gen').addEventListener('click', () => {
+        if (form.elements.secureKey.value && !confirm('Thay key hiện tại bằng key mới? Khách đang dùng key cũ sẽ phải nhập lại.')) return;
+        form.elements.secureKey.value = secureGenerateKey();
+        drawSecureUsage();
+      });
+      rootEl.querySelector('#secure-key-show').addEventListener('click', () => {
+        const el = form.elements.secureKey;
+        el.type = el.type === 'password' ? 'text' : 'password';
+      });
+      rootEl.querySelector('#secure-options').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-secure-copy]');
+        if (b) secureCopy(secureUsageValues[Number(b.dataset.secureCopy)] || '');
+      });
+      // Field nào ảnh hưởng tới link (title/key/method/port/domain) đổi -> vẽ lại.
+      form.addEventListener('input', (e) => { if (e.target.closest('#secure-options, #type-fields')) drawSecureUsage(); });
+      form.addEventListener('change', (e) => { if (e.target.closest('#secure-options')) drawSecureUsage(); });
+      drawSecureUsage();
+      // Mở từ công tắc Secure của proxy chưa có key -> mở sẵn mục Secure Access, tick Bật (tự điền title + key).
+      if (ctx.focusSecure && form.elements.secureEnable) {
+        const det = rootEl.querySelector('#secure-options');
+        if (det) { det.open = true; det.scrollIntoView({ block: 'center' }); }
+        if (!form.elements.secureEnable.checked) {
+          form.elements.secureEnable.checked = true;
+          form.elements.secureEnable.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
       // Backend Mode: Direct <-> Plugin
       rootEl.querySelectorAll('[name="backendMode"]').forEach((r) => r.addEventListener('change', () => {
         const plugin = form.elements.backendMode.value === 'plugin';
         rootEl.querySelector('#backend-direct').classList.toggle('hidden', plugin);
         rootEl.querySelector('#backend-plugin').classList.toggle('hidden', !plugin);
+        drawSecureUsage();
       }));
       // Đổi Plugin Type -> render lại field
       rootEl.querySelector('[name="pluginType"]')?.addEventListener('change', (e) => {
         rootEl.querySelector('#plugin-fields').innerHTML = pluginFields(e.target.value);
         rootEl.querySelector('#plugin-note').innerHTML = pluginNote(e.target.value);
+        drawSecureUsage();
       });
       // Thêm dòng key/value
       rootEl.querySelectorAll('[data-kv-add]').forEach((btn) => btn.addEventListener('click', () => {
@@ -850,6 +1206,69 @@ function buildProxyDefinition(form) {
   if (Object.keys(metadatas).length) inner.metadatas = metadatas;
   const annotations = kvToObject('annotations');
   if (Object.keys(annotations).length) inner.annotations = annotations;
+
+  // Secure Access. Ghi cả khi đang tắt nếu còn title/key, để tắt rồi bật lại không mất.
+  if (SECURE_PROXY_TYPES.includes(type) && form.elements.secureEnable) {
+    const sEnable = form.elements.secureEnable.checked;
+    const sTitle = g('secureTitle');
+    const sKey = form.elements.secureKey.value; // KHÔNG trim: khoảng trắng đầu/cuối là lỗi cần báo
+    if (sEnable || sTitle || sKey) {
+      const lineOk = secureLineApplies(type);
+      const on = (n) => Boolean(form.elements[n] && form.elements[n].checked);
+      const sw = { link: on('secureMethodLink'), basic: on('secureMethodBasic'), header: on('secureMethodHeader'), form: on('secureMethodForm'), json: on('secureMethodJSON'), bearer: on('secureMethodBearer'), line: on('secureMethodLine') && lineOk };
+      const anyMethod = Object.values(sw).some(Boolean);
+      // Như secureMethodsToStore của FRPCustom: bộ mặc định -> không ghi methods; đủ header+form+json -> ghi "http"
+      // (frps cũ vẫn hiểu); còn lại ghi từng tên.
+      const allHTTP = sw.header && sw.form && sw.json;
+      const isDefault = sw.link && allHTTP && (sw.line || !lineOk) && !sw.basic && !sw.bearer;
+      const methods = [];
+      if (!isDefault) {
+        if (sw.link) methods.push('link');
+        if (sw.basic) methods.push('basic');
+        if (allHTTP) methods.push('http');
+        else { if (sw.header) methods.push('header'); if (sw.form) methods.push('form'); if (sw.json) methods.push('json'); }
+        if (sw.bearer) methods.push('bearer');
+        if (sw.line) methods.push('line');
+      }
+      const listOf = (n) => g(n).split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+      const allowIPs = listOf('secureAllowIPs');
+      const trustedIPs = listOf('secureTrustedIPs');
+      // Luật y hệt validation của frpc -> lỗi hiện ngay ở form thay vì lưu thất bại.
+      if (sEnable) {
+        if (g('group')) throw new Error('Secure Access không dùng chung với Load Balancer group (mỗi proxy trong nhóm giữ danh sách IP đã mở khóa riêng).');
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(sTitle)) throw new Error('Secure Title: 1-64 ký tự chữ, số, "-" hoặc "_" (vd "auth", "dangnhap").');
+        if (SECURE_RESERVED_TITLES.includes(sTitle.toLowerCase())) throw new Error(`Secure Title: "${sTitle}" là header mà HTTP phụ thuộc, hãy chọn tên khác.`);
+        if (sKey.length < 6 || sKey.length > 256) throw new Error('Secure Key: phải dài 6-256 ký tự.');
+        if (sKey.trim() !== sKey || [...sKey].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) throw new Error('Secure Key: không có khoảng trắng đầu/cuối và không có ký tự điều khiển.');
+        if (!anyMethod) throw new Error('Secure Access: bật ít nhất một cách xuất trình key.');
+        if ((sw.basic || sw.bearer) && sTitle.toLowerCase() === 'authorization') throw new Error('Secure Title: "authorization" là header mà Sign-in prompt và Bearer token dùng, hãy chọn tên khác.');
+        if ((sw.basic || sw.bearer) && type === 'http' && (g('httpUser') || g('httpPassword') || g('routeByHTTPUser'))) throw new Error('Secure Access: Sign-in prompt / Bearer token không dùng chung với HTTP User, HTTP Password hay Route By HTTP User (cùng đọc header Authorization).');
+        for (const [label, list] of [['Allowed IPs', allowIPs], ['Trusted IPs', trustedIPs]]) {
+          const bad = list.find((x) => !secureIsIpOrCidr(x));
+          if (bad) throw new Error(`Secure ${label}: "${bad}" không phải IP hoặc CIDR.`);
+        }
+      }
+      const secure = {};
+      if (sEnable) secure.enable = true;
+      if (sTitle) secure.title = sTitle;
+      if (sKey) secure.key = sKey;
+      if (methods.length > 0) secure.methods = methods;
+      const unlock = Number(g('secureUnlockSeconds')) || 0;
+      if (unlock > 0) secure.unlockSeconds = unlock;
+      if (allowIPs.length) secure.allowIPs = allowIPs;
+      if (trustedIPs.length) secure.trustedIPs = trustedIPs;
+      const antiSpam = {};
+      for (const [field, fname, label] of [['maxFailures', 'secureMaxFailures', 'Sai key tối đa'], ['maxAttemptsPerMinute', 'secureMaxAttemptsPerMinute', 'Lượt thử / phút'], ['banSeconds', 'secureBanSeconds', 'Ban (giây)']]) {
+        const v = g(fname);
+        if (v === '') continue;
+        const num = Number(v);
+        if (!Number.isInteger(num)) throw new Error(`Secure ${label}: phải là số nguyên.`);
+        antiSpam[field] = num;
+      }
+      if (Object.keys(antiSpam).length) secure.antiSpam = antiSpam;
+      inner.secure = secure;
+    }
+  }
 
   const adv = g('advanced');
   if (adv) {

@@ -442,6 +442,22 @@ window.UI = (() => {
         <li>Bật <b>Health Check</b> → frp tự loại backend mà dịch vụ local chết.</li>
         <li>Chỉ 1 backend → để trống cả hai.</li>
       </ul>` },
+    'secure-access': { title: 'Secure Access (khóa proxy bằng key)', html: `
+      <p>frps <b>từ chối mọi khách</b> cho tới khi họ xuất trình <span class="font-mono">&lt;title&gt;: &lt;key&gt;</span>. frps tự xử lý, <b>backend không bao giờ thấy key</b>.</p>
+      <ul class="list-disc list-inside mt-1.5 space-y-0.5">
+        <li><b>Link</b>: mở <span class="font-mono">http://host:port/?title=key</span> một lần → <b>IP</b> của khách được mở khóa trong thời gian Unlock, sau đó app nào (game, RDP, SSH…) cũng kết nối bình thường.</li>
+        <li><b>Sign-in prompt</b>: trình duyệt hiện hộp đăng nhập riêng — <b>user = title, pass = key</b>; script dùng <span class="font-mono">curl -u "title:key"</span>. Với proxy http, request đi tiếp và IP được mở khóa.</li>
+        <li><b>Header / POST form / POST JSON</b>: header <span class="font-mono">title: key</span> (mọi method), field <span class="font-mono">title</span> trong form, hoặc trong JSON body — bật riêng từng cách.</li>
+        <li><b>Bearer token</b>: <span class="font-mono">Authorization: Bearer key</span> — chỗ API client để API key. Với proxy tcp, request mang token đi <b>thẳng tới backend</b> (đã gỡ token) thay vì trang của frps.</li>
+        <li><b>First line</b>: dòng đầu của kết nối TCP (hoặc 1 datagram UDP) là <span class="font-mono">title: key</span> — cho client tự viết. Không áp dụng cho http, https, mc.</li>
+        <li>Không chọn gì đặc biệt = mặc định <b>Link, Header, POST form, POST JSON, First line</b>; Sign-in prompt và Bearer chỉ bật khi tick.</li>
+        <li>Sign-in prompt và Bearer <b>không</b> dùng với title <span class="font-mono">authorization</span>, và không dùng chung với HTTP User / HTTP Password / Route By HTTP User của proxy http (cùng đọc header Authorization).</li>
+        <li><b>Allowed IPs</b>: nếu đặt thì CHỈ các IP này được kết nối, và vẫn cần key. <b>Trusted IPs</b>: vào thẳng không cần key.</li>
+        <li><b>Chống spam</b>: ban nguồn nhập sai key nhiều lần hoặc thử quá dày. 0/để trống = mặc định, số âm = tắt kiểm tra đó.</li>
+        <li>Áp dụng cho tcp, udp, http, https, tcpmux, tcp+udp, mc, pe. <b>Không</b> dùng chung với Load Balancer group; stcp/xtcp… đã có Secret Key nên không cần.</li>
+        <li>Cần FRPCustom có Secure Access ở <b>cả frpc lẫn frps</b>. Sign-in prompt, Bearer và việc chọn riêng Header/Form/JSON cần frps <b>1.10.83+</b>; frps cũ hơn thì frpc dừng proxy và báo cần cập nhật — không bao giờ mở proxy mà không khóa.</li>
+        <li>Proxy dùng plugin TLS (https2http, https2https, tls2raw): frps chỉ thấy luồng mã hóa, nên mở khóa bằng request <span class="font-mono">http://</span> thường tới cổng đó; Bearer qua https không dùng được.</li>
+      </ul>` },
     'transport': { title: 'Transport', html: `
       <ul class="list-disc list-inside space-y-0.5">
         <li><b>Use Encryption</b>: mã hóa traffic frpc↔frps (ngoài TLS).</li>

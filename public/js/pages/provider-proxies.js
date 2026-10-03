@@ -45,6 +45,12 @@ function proxyInfoHtml(p) {
     ${item('Traffic hôm nay ↑', F.formatBytes(p.todayTrafficOut))}
     ${item('Client', p.clientId ? F.escapeHtml(p.clientId) : '—')}
     ${item('User', p.user ? F.escapeHtml(p.user) : '—')}
+    ${p.conf?.secure?.enable ? `<div class="col-span-2 sm:col-span-4 pt-2 border-t border-zinc-700/60">
+      <div class="text-[11px] text-zinc-500">Secure Access <span class="text-zinc-600">— khách phải xuất trình key; frps không trả key về đây, sửa ở Node Proxies</span></div>
+      <div class="text-sm text-zinc-200 mt-0.5">${F.escapeHtml(F.secureSummary(p.conf.secure, p.type))}</div>
+      ${(p.conf.secure.allowIPs || []).length ? `<div class="text-[11px] text-zinc-400 mt-1">Allowed: <span class="font-mono">${F.escapeHtml(p.conf.secure.allowIPs.join(', '))}</span></div>` : ''}
+      ${(p.conf.secure.trustedIPs || []).length ? `<div class="text-[11px] text-zinc-400 mt-0.5">Trusted: <span class="font-mono">${F.escapeHtml(p.conf.secure.trustedIPs.join(', '))}</span></div>` : ''}
+    </div>` : ''}
   </div>`;
 }
 function openTrafficModal(providerId, proxy) {
@@ -106,7 +112,7 @@ Pages['providers/proxies'] = {
     const TYPES = ['ALL', 'TCP', 'UDP', 'HTTP', 'HTTPS', 'TCPMUX', 'STCP', 'XTCP', 'SUDP', 'XUDP', 'TCP+UDP', 'STCP+SUDP', 'XTCP+XUDP', 'MC', 'PE'];
     const preConn = sessionStorage.getItem('open.proxyConn'); sessionStorage.removeItem('open.proxyConn');
     const preStatus = sessionStorage.getItem('open.proxyStatus'); sessionStorage.removeItem('open.proxyStatus');
-    const state = { type: 'ALL', q: '', client: '', conn: preConn === 'active' ? 'active' : 'all', status: preStatus || 'all' };
+    const state = { type: 'ALL', q: '', client: '', conn: preConn === 'active' ? 'active' : 'all', status: preStatus || 'all', secure: 'all' };
 
     // results[id] = { status:'loading'|'ok'|'err', proxies:[], error }. Gộp proxy mọi provider,
     // gắn kèm _pid/_pname để lọc + điều hướng đúng provider.
@@ -127,7 +133,7 @@ Pages['providers/proxies'] = {
     const rowHtml = (p) => `
       <tr data-pid="${F.escapeHtml(p._pid || '')}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
         ${allMode ? `<td class="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap">${F.escapeHtml(p._pname || '')}</td>` : ''}
-        <td class="px-3 py-2 font-medium"><button data-open-node-proxy="${F.escapeHtml(p.name)}" title="Sang Node Proxies tìm proxy này" class="text-brand-400 hover:text-brand-300 hover:underline">${F.escapeHtml(p.name)}</button></td>
+        <td class="px-3 py-2 font-medium"><button data-open-node-proxy="${F.escapeHtml(p.name)}" title="Sang Node Proxies tìm proxy này" class="text-brand-400 hover:text-brand-300 hover:underline">${F.escapeHtml(p.name)}</button>${p.conf?.secure?.enable ? ` <i class="fa-solid fa-key text-amber-400 text-[11px] align-middle" title="Secure Access — ${F.escapeHtml(F.secureSummary(p.conf.secure, p.type))}"></i>` : ''}</td>
         <td class="px-3 py-2">${F.typeTag(p.type)}</td>
         <td class="px-3 py-2 tabular-nums">${p.conf?.remotePort ?? '—'}</td>
         <td class="px-3 py-2 text-right tabular-nums ${(p.curConns ?? 0) > 0 ? 'text-emerald-400 font-medium' : 'text-zinc-500'}">${p.curConns ?? 0}</td>
@@ -153,6 +159,7 @@ Pages['providers/proxies'] = {
         (!state.client || p.clientId === state.client) &&
         (state.status === 'all' || p.status === state.status) &&
         (state.conn === 'all' || (state.conn === 'active' ? conns > 0 : conns === 0)) &&
+        (state.secure === 'all' || (state.secure === 'on') === Boolean(p.conf?.secure?.enable)) &&
         matchQ;
     });
 
@@ -199,6 +206,11 @@ Pages['providers/proxies'] = {
           <option value="all" ${state.conn === 'all' ? 'selected' : ''}>Tất cả kết nối</option>
           <option value="active" ${state.conn === 'active' ? 'selected' : ''}>Có kết nối (&gt;0)</option>
           <option value="idle" ${state.conn === 'idle' ? 'selected' : ''}>Không kết nối (0)</option>
+        </select>
+        <select id="secure-filter" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none">
+          <option value="all">Secure: tất cả</option>
+          <option value="on">Có khóa (Secure Access)</option>
+          <option value="off">Không khóa</option>
         </select>
         <select id="client-filter" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"><option value="">All Clients</option></select>
       </div>
@@ -257,6 +269,7 @@ Pages['providers/proxies'] = {
     root.querySelector('#q').addEventListener('input', (e) => { state.q = e.target.value.toLowerCase(); draw(); });
     root.querySelector('#status-filter').addEventListener('change', (e) => { state.status = e.target.value; draw(); });
     root.querySelector('#conn-filter').addEventListener('change', (e) => { state.conn = e.target.value; draw(); });
+    root.querySelector('#secure-filter').addEventListener('change', (e) => { state.secure = e.target.value; draw(); });
     root.querySelector('#client-filter').addEventListener('change', (e) => { state.client = e.target.value; draw(); });
     root.querySelector('#tabs').addEventListener('click', (e) => {
       const b = e.target.closest('[data-type]'); if (!b) return;
