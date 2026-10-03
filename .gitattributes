@@ -1,0 +1,2 @@
+# Lưu LF trong repo và checkout LF trên mọi HĐH — tránh diff rác khi file bị đổi sang CRLF (copy từ Windows/server).
+* text=auto eol=lf
