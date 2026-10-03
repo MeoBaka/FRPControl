@@ -111,6 +111,8 @@ window.API = (() => {
     // Monitor chung. fresh=true -> bỏ qua cache server (nút Refresh), buộc gọi lại frps/frpc.
     overviewAll: (fresh) => request('GET', `/monitor/overview${fresh ? '?fresh=1' : ''}`),
     overview: (id, fresh) => request('GET', `/monitor/${id}/overview${fresh ? '?fresh=1' : ''}`),
+    // Node (frpc): phiên bản tra ngược qua các Provider frps
+    frpcVersion: (id, fresh) => request('GET', `/monitor/${id}/frpc-version${fresh ? '?fresh=1' : ''}`),
 
     // Provider (frps)
     clients: (id, fresh) => request('GET', `/monitor/${id}/clients${fresh ? '?fresh=1' : ''}`),

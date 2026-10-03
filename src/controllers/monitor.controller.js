@@ -4,6 +4,7 @@ import * as frpc from '../services/frpc.service.js';
 import { canInstanceAction } from '../services/access.service.js';
 import { getCached, invalidate, keepWarm } from '../services/cache.service.js';
 import * as storeMeta from '../services/storeMeta.service.js';
+import { matchClientVersion, hostOf } from '../services/frpcVersion.service.js';
 
 // Cache overview theo instance: chặn gọi lại Admin API của frps/frpc khi re-render / đổi qua lại
 // provider / tải nhiều provider cùng lúc. TTL ngắn để dữ liệu vẫn "gần real-time".
@@ -75,6 +76,55 @@ export async function overview(req, res, next) {
       error: err.message,
       upstreamStatus: err.upstreamStatus,
     });
+  }
+}
+
+/**
+ * [frpc] Phiên bản frpc của một Node — frpc không tự báo version, nên tra ngược từ các Provider (frps)
+ * mà user được giám sát: proxy của Node -> client trên frps -> trường version. Ưu tiên frps trùng
+ * serverAddr của Node; chỉ quét các frps khác khi không tìm thấy. Kết quả cache 30 s.
+ */
+const FRPC_VERSION_TTL_MS = 30000;
+export async function frpcVersion(req, res) {
+  const instance = await loadInstance(req, res);
+  if (!instance) return;
+  if (instance.role !== 'frpc') return res.status(400).json({ error: 'Chỉ áp dụng cho Node (frpc).' });
+  if (instance.enabled === false) return res.json({ found: false, version: '', reason: 'disabled' });
+  const fresh = req.query.fresh === '1';
+  try {
+    const result = await getCached(`frpcver:${instance.id}`, FRPC_VERSION_TTL_MS, async () => {
+      const [ov, identity] = await Promise.all([
+        cachedOverview(instance, fresh),
+        getCached(`frpcid:${instance.id}`, 60000, () => frpc.getIdentity(instance), { fresh }),
+      ]);
+      const proxyNames = (ov.proxies || []).map((p) => p.name).filter(Boolean);
+      const runningCount = (ov.summary && ov.summary.runningProxies) || 0;
+      const metas = (await storage.listInstances()).filter((m) => m.role === 'frps' && m.enabled !== false && canInstanceAction(req.auth, m, 'monitor'));
+      const target = hostOf(identity.serverAddr || '');
+      const groups = target
+        ? [metas.filter((m) => hostOf(m.baseUrl) === target), metas.filter((m) => hostOf(m.baseUrl) !== target)]
+        : [metas];
+      let last = { found: false, version: '', ambiguous: false, reason: metas.length ? 'not-matched' : 'no-provider' };
+      for (const group of groups) {
+        if (!group.length) continue;
+        const providers = (await Promise.all(group.map(async (m) => {
+          try {
+            const inst = await storage.getInstanceWithSecret(m.id);
+            const [pov, clients] = await Promise.all([
+              cachedOverview(inst, fresh),
+              getCached(clientsCacheKey(inst.id), OVERVIEW_TTL_MS, () => frps.getClients(inst), { fresh }),
+            ]);
+            return { id: m.id, name: m.name, proxies: pov.proxies || [], clients: Array.isArray(clients) ? clients : [] };
+          } catch { return null; } // frps không kết nối được: bỏ qua, thử frps khác
+        }))).filter(Boolean);
+        last = matchClientVersion({ identity, proxyNames, runningCount, providers });
+        if (last.found || last.reason === 'no-proxies') break;
+      }
+      return last;
+    }, { fresh });
+    res.json(result);
+  } catch (err) {
+    res.json({ found: false, version: '', reason: 'error', error: err.message });
   }
 }
 

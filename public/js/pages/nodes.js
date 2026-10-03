@@ -42,9 +42,33 @@ Pages['nodes'] = {
         }] : []),
       ],
     });
-    const HEADERS = [bulk.th(), '', { label: 'Bật', align: 'center' }, 'Tên', 'Nhóm', 'URL', 'Trạng thái', 'Proxy chạy', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
+    const HEADERS = [bulk.th(), '', { label: 'Bật', align: 'center' }, 'Tên', 'Nhóm', 'URL', 'Trạng thái', 'Version', 'Proxy chạy', 'Lỗi', 'Timeline', { label: 'Thao tác', align: 'right' }];
 
-    const rowInner = (n, ov) => {
+    // frpc không tự báo version -> backend tra ngược qua Provider (frps). Lý do khi không tra được:
+    const VERSION_REASON = {
+      'no-proxies': 'Node chưa có proxy nào để đối chiếu với frps',
+      'no-provider': 'Chưa có Provider (frps) nào khả dụng để tra phiên bản',
+      'not-matched': 'Không thấy client này trên các Provider (frps) đang quản lý',
+      'no-version': 'frps không báo phiên bản của client này',
+      'error': 'Lỗi khi tra phiên bản',
+    };
+    const versionCellOf = (disabled, loading, reachable, ver) => {
+      if (disabled) return '<span class="text-zinc-600">—</span>';
+      if (loading || (reachable && ver === undefined)) return '<span class="text-zinc-600">…</span>';
+      if (!reachable) return '—';
+      if (ver && ver.found) {
+        const label = String(ver.version).split(' / ').map((v) => `v${v}`).join(' / ');
+        const c = ver.client || {};
+        const tip = [`Theo Provider "${(ver.provider && ver.provider.name) || '?'}"`,
+          c.hostname ? `máy ${c.hostname}` : '', c.clientIP ? `IP ${c.clientIP}` : '',
+          ver.ambiguous ? `${ver.candidates || 'nhiều'} client khớp, có thể chưa chính xác` : ''].filter(Boolean).join(' · ');
+        return `<span class="${ver.ambiguous ? 'text-amber-300' : 'text-zinc-300'} cursor-help" title="${F.escapeHtml(tip)}">${F.escapeHtml(label)}</span>`;
+      }
+      const why = (ver && (VERSION_REASON[ver.reason] || ver.error)) || 'Không xác định được phiên bản';
+      return `<span class="text-zinc-600 cursor-help" title="${F.escapeHtml(why)}">—</span>`;
+    };
+
+    const rowInner = (n, ov, ver) => {
       const disabled = n.enabled === false;
       const loading = !disabled && ov === undefined;
       const reachable = !disabled && !!(ov && ov.reachable);
@@ -78,6 +102,7 @@ Pages['nodes'] = {
         <td class="px-3 py-2 text-zinc-400">${n.group ? F.escapeHtml(n.group) : '—'}</td>
         <td class="px-3 py-2 text-xs text-zinc-400 font-mono">${F.escapeHtml(n.baseUrl)}</td>
         <td class="px-3 py-2">${statusCell}</td>
+        <td class="px-3 py-2 text-sm whitespace-nowrap">${versionCellOf(disabled, loading, reachable, ver)}</td>
         <td class="px-3 py-2 text-sm">${proxy}</td>
         <td class="px-3 py-2 text-sm">${problem}</td>
         <td class="px-3 py-2">${F.timeline(n.createdAt, n.updatedAt)}</td>
@@ -88,20 +113,31 @@ Pages['nodes'] = {
     };
 
     const results = {};
+    const versions = {};
     root.innerHTML = `<div class="p-6"><div id="bulk-bar" class="hidden"></div><div id="tbl"></div></div>`;
     const draw = () => UI.paginatedTable(root.querySelector('#tbl'), {
       headers: HEADERS,
-      rows: nodes.map((n) => `<tr data-ovid="${n.id}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">${rowInner(n, results[n.id])}</tr>`),
+      rows: nodes.map((n) => `<tr data-ovid="${n.id}" class="border-b border-zinc-800/60 hover:bg-zinc-800/30">${rowInner(n, results[n.id], versions[n.id])}</tr>`),
       onRender: () => bulk.sync(), // giữ lựa chọn khi đổi trang
     });
     draw();
     bulk.attach(root.querySelector('#tbl'), root.querySelector('#bulk-bar'));
     nodes.forEach((n) => {
       if (n.enabled === false) return; // node đã tắt: không gọi API
+      const paint = () => {
+        const tr = root.querySelector(`[data-ovid="${n.id}"]`);
+        if (tr) { tr.innerHTML = rowInner(n, results[n.id], versions[n.id]); bulk.sync(); } else draw();
+      };
       const apply = (ov) => {
         results[n.id] = ov;
-        const tr = root.querySelector(`[data-ovid="${n.id}"]`);
-        if (tr) { tr.innerHTML = rowInner(n, ov); bulk.sync(); } else draw();
+        paint();
+        // Node online -> tra version (sau overview, để cache proxy của Node đã sẵn).
+        if (ov && ov.reachable && versions[n.id] === undefined) {
+          API.frpcVersion(n.id)
+            .then((v) => { versions[n.id] = v || { found: false }; })
+            .catch((err) => { versions[n.id] = { found: false, reason: 'error', error: err.message }; })
+            .finally(paint);
+        }
       };
       API.overview(n.id).then(apply).catch((err) => apply({ reachable: false, error: err.message }));
     });

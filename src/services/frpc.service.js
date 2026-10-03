@@ -117,6 +117,33 @@ async function getServerAddr(instance) {
   } catch { return ''; }
 }
 
+/**
+ * Định danh của frpc đọc từ config: serverAddr + user + clientID (TOML/YAML/JSON/INI cũ).
+ * Chỉ lấy khoá ở MỨC GỐC (hoặc [common] của INI) để không nhầm webServer.user / user trong proxy.
+ * frps nhận diện client theo (user, clientID) -> dùng để tra phiên bản frpc trên Provider.
+ */
+export async function getIdentity(instance) {
+  let text = '';
+  try {
+    const cfg = await getConfig(instance);
+    text = typeof cfg === 'string' ? cfg : String((cfg && cfg.content) ?? cfg ?? '');
+  } catch { return { serverAddr: '', user: '', clientID: '' }; }
+  const out = { serverAddr: '', user: '', clientID: '' };
+  const keys = { serveraddr: 'serverAddr', server_addr: 'serverAddr', user: 'user', clientid: 'clientID', client_id: 'clientID' };
+  let section = '';
+  for (const line of text.split(/\r?\n/)) {
+    const head = line.match(/^\s*\[+\s*([^\]]+?)\s*\]+\s*$/);
+    if (head) { section = head[1].toLowerCase(); continue; }
+    if (section && section !== 'common') continue; // chỉ mức gốc hoặc [common] (INI)
+    if (/^\s/.test(line)) continue; // dòng thụt lề = khoá lồng (YAML), bỏ qua
+    const m = line.match(/^"?([A-Za-z_]+)"?\s*[:=]\s*["']?([^"'#,\s]+)/);
+    if (!m) continue;
+    const k = keys[m[1].toLowerCase()];
+    if (k && !out[k]) out[k] = m[2].trim();
+  }
+  return out;
+}
+
 export async function getStore(instance) {
   try {
     const [proxiesResp, visitorsResp, serverAddr] = await Promise.all([

@@ -12,6 +12,8 @@ const canView = instanceCap('monitoring.view', 'monitor');
 // Overview tổng hợp (đã tự lọc theo quyền trong controller)
 router.get('/overview', ctrl.overviewAll);
 router.get('/:id/overview', canView, ctrl.overview);
+// frpc — phiên bản (tra ngược qua các Provider frps)
+router.get('/:id/frpc-version', canView, ctrl.frpcVersion);
 
 // frps — clients / traffic
 router.get('/:id/clients', canView, ctrl.providerClients);
