@@ -95,6 +95,9 @@ window.API = (() => {
     firewallListCustom: () => request('GET', '/system/firewall/custom'),
     firewallAddBlock: (p) => request('POST', '/system/firewall/custom', p),
     firewallRemoveBlock: (ip) => request('DELETE', `/system/firewall/custom?ip=${encodeURIComponent(ip)}`),
+    firewallListWhitelist: () => request('GET', '/system/firewall/whitelist'),
+    firewallAddWhitelist: (p) => request('POST', '/system/firewall/whitelist', p),
+    firewallRemoveWhitelist: (ip) => request('DELETE', `/system/firewall/whitelist?ip=${encodeURIComponent(ip)}`),
 
     // Instances (provider = frps, node = frpc)
     listInstances: () => request('GET', '/instances'),

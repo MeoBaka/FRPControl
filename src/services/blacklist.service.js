@@ -25,8 +25,10 @@ const LABELS_JSON = path.join(DIR, 'labels.json');  // từ điển nhãn: label
 const V6_JSON = path.join(DIR, 'ipv6-ranges.json');
 const META = path.join(DIR, 'meta.json');
 const CUSTOM_FILE = path.join(DIR, 'custom.json'); // danh sách chặn thủ công (tách khỏi nguồn tải về)
+const WHITELIST_FILE = path.join(DIR, 'whitelist.json'); // danh sách cho phép (ưu tiên cao nhất, bỏ qua mọi chặn)
 
 const MAX_CUSTOM = 200000;       // trần chống lạm dụng qua API
+const MAX_WHITELIST = 50000;     // trần whitelist
 const DEFAULT_BLOCK_DAYS = 14;   // mặc định cấm 14 ngày (0/permanent = vĩnh viễn)
 const MAX_LABELS = 65536;        // id nhãn lưu bằng Uint16 -> trần 65536 nhãn khác nhau
 
@@ -47,6 +49,12 @@ let customList = [];             // [{ input, v, lo?, hi?, loHex?, hiHex?, reaso
 let cExactV4 = new Map();        // int -> expiresAt
 let cExactV6 = new Map();        // hex -> expiresAt
 let cRanges = [];                // { v, lo, hi, expiresAt } (lo/hi: number cho v4, BigInt cho v6)
+
+// ----- Whitelist (cho phép đi qua dù nằm trong blacklist/custom) -----
+let whiteList = [];              // [{ input, v, lo?, hi?, loHex?, hiHex?, reason, addedAt, addedBy }]
+let wExactV4 = new Map();        // int -> rec
+let wExactV6 = new Map();        // hex -> rec
+let wRanges = [];                // { v, lo, hi, rec }
 
 function isLittleEndian() {
   const b = new ArrayBuffer(2);
@@ -378,18 +386,31 @@ function inCustom(p) {
   return null;
 }
 
-/**
- * Tra cứu đầy đủ 1 IP -> { blacklisted, reason, source }.
- *   source: 'custom' (chặn thủ công/API) | 'list' (blacklist tải về) | '' (sạch)
- *   reason: lý do đã nhập (custom) HOẶC nhãn cuối dòng trong list nguồn; '' nếu không có.
- */
-export function lookup(ipStr) {
-  const miss = { blacklisted: false, reason: '', source: '' };
-  const p = parseIp(ipStr);
-  if (!p) return miss;
+/** Whitelist chứa IP đã parse -> bản ghi khớp, null nếu không. */
+function inWhite(p) {
+  if (!whiteList.length) return null;
+  if (p.v === 4) {
+    const hit = wExactV4.get(p.n);
+    if (hit) return hit;
+  } else {
+    const hit = wExactV6.get(p.hex);
+    if (hit) return hit;
+  }
+  if (wRanges.length) {
+    const big = p.v === 6 ? hexToBig(p.hex) : 0;
+    for (const r of wRanges) {
+      if (r.v === 4 && p.v === 4) { if (p.n >= r.lo && p.n <= r.hi) return r.rec; }
+      else if (r.v === 6 && p.v === 6) { if (big >= r.lo && big <= r.hi) return r.rec; }
+    }
+  }
+  return null;
+}
+
+/** Tra cứu CHỈ trong custom block + blacklist tải về (KHÔNG xét whitelist). */
+function lookupBlocked(p) {
   const c = inCustom(p);
   if (c) return { blacklisted: true, reason: c.reason || '', source: 'custom' };
-  if (!loaded) return miss;
+  if (!loaded) return null;
   if (p.v === 4) {
     const i = findV4(p.n);
     if (i >= 0) return { blacklisted: true, reason: labelAt(v4lab[i] || 0), source: 'list' };
@@ -397,10 +418,33 @@ export function lookup(ipStr) {
     const i = findV6(hexToBig(p.hex));
     if (i >= 0) return { blacklisted: true, reason: labelAt(v6lab[i] || 0), source: 'list' };
   }
-  return miss;
+  return null;
 }
 
-/** IP (chuỗi) có bị chặn không: custom block (thủ công/API) HOẶC blacklist tải về. */
+/**
+ * Tra cứu đầy đủ 1 IP -> { blacklisted, reason, source, whitelisted, overridden }.
+ *   Thứ tự ưu tiên: WHITELIST > custom block > blacklist tải về.
+ *   source: 'whitelist' (được cho phép) | 'custom' (chặn thủ công/API) | 'list' (blacklist tải về) | '' (sạch)
+ *   reason: lý do đã nhập (whitelist/custom) HOẶC nhãn cuối dòng trong list nguồn; '' nếu không có.
+ *   overridden: khi whitelisted — mục chặn ĐÁNG LẼ áp dụng ({ reason, source }) hoặc null nếu IP vốn sạch.
+ */
+export function lookup(ipStr) {
+  const miss = { blacklisted: false, reason: '', source: '', whitelisted: false, overridden: null };
+  const p = parseIp(ipStr);
+  if (!p) return miss;
+  const w = inWhite(p);
+  if (w) {
+    const b = lookupBlocked(p);
+    return {
+      blacklisted: false, reason: w.reason || '', source: 'whitelist', whitelisted: true,
+      overridden: b ? { reason: b.reason, source: b.source } : null,
+    };
+  }
+  const b = lookupBlocked(p);
+  return b ? { ...b, whitelisted: false, overridden: null } : miss;
+}
+
+/** IP (chuỗi) có bị chặn không: custom block (thủ công/API) HOẶC blacklist tải về — trừ khi nằm trong whitelist. */
 export function isBlacklisted(ipStr) {
   return lookup(ipStr).blacklisted;
 }
@@ -505,6 +549,80 @@ export function customActiveCount() {
   return customList.reduce((n, e) => n + (e.expiresAt === null || e.expiresAt > now ? 1 : 0), 0);
 }
 
+// ============================ WHITELIST (cho phép đi qua) ============================
+function persistWhitelist() {
+  fs.mkdirSync(DIR, { recursive: true });
+  writeAtomic(WHITELIST_FILE, JSON.stringify(whiteList));
+}
+function rebuildWhiteIndex() {
+  wExactV4 = new Map();
+  wExactV6 = new Map();
+  wRanges = [];
+  for (const e of whiteList) {
+    if (e.v === 4) {
+      if (e.lo === e.hi) wExactV4.set(e.lo, e);
+      else wRanges.push({ v: 4, lo: e.lo, hi: e.hi, rec: e });
+    } else {
+      const lo = BigInt('0x' + e.loHex);
+      const hi = BigInt('0x' + e.hiHex);
+      if (lo === hi) wExactV6.set(e.loHex, e);
+      else wRanges.push({ v: 6, lo, hi, rec: e });
+    }
+  }
+}
+export function loadWhitelist() {
+  try { whiteList = JSON.parse(fs.readFileSync(WHITELIST_FILE, 'utf8')); }
+  catch { whiteList = []; }
+  if (!Array.isArray(whiteList)) whiteList = [];
+  rebuildWhiteIndex();
+}
+
+/**
+ * Thêm IP/CIDR vào whitelist (vĩnh viễn tới khi xóa). IP trong whitelist LUÔN được cho qua,
+ * kể cả khi nằm trong blacklist tải về hoặc custom block.
+ * opts: { reason='', by='' }. Trả bản ghi (public). Ném lỗi nếu IP không hợp lệ / vượt trần.
+ */
+export function addWhitelist(input, opts = {}) {
+  const e = parseEntry(input);
+  if (!e) { const err = new Error('IP/CIDR không hợp lệ.'); err.status = 400; throw err; }
+  const rec = {
+    input: String(input).trim(),
+    v: e.v,
+    reason: String(opts.reason || '').slice(0, 200),
+    addedAt: new Date().toISOString(),
+    addedBy: String(opts.by || '').slice(0, 80),
+  };
+  if (e.v === 4) { rec.lo = e.lo; rec.hi = e.hi; }
+  else { rec.loHex = e.lo.toString(16).padStart(32, '0'); rec.hiHex = e.hi.toString(16).padStart(32, '0'); }
+
+  const existed = whiteList.some((x) => x.input === rec.input);
+  whiteList = whiteList.filter((x) => x.input !== rec.input); // thay thế nếu trùng
+  if (!existed && whiteList.length >= MAX_WHITELIST) {
+    const err = new Error(`Whitelist đã đạt trần ${MAX_WHITELIST.toLocaleString()}.`); err.status = 429; throw err;
+  }
+  whiteList.push(rec);
+  rebuildWhiteIndex();
+  persistWhitelist();
+  return publicWhite(rec);
+}
+
+/** Xóa 1 mục whitelist theo input gốc. Trả true nếu có xóa. */
+export function removeWhitelist(input) {
+  const key = String(input).trim();
+  const before = whiteList.length;
+  whiteList = whiteList.filter((x) => x.input !== key);
+  if (whiteList.length === before) return false;
+  rebuildWhiteIndex();
+  persistWhitelist();
+  return true;
+}
+
+function publicWhite(e) {
+  return { input: e.input, v: e.v, reason: e.reason || '', addedAt: e.addedAt, addedBy: e.addedBy || '' };
+}
+export function listWhitelist() { return whiteList.map(publicWhite); }
+export function whitelistCount() { return whiteList.length; }
+
 // Đếm số lần IP bị chặn/đánh dấu (từ lúc panel khởi động) — hiển thị ở UI.
 let hits = 0;
 export function recordHit() { hits += 1; }
@@ -533,6 +651,7 @@ function subsystemActive() {
 export function startScheduler() {
   const ok = load();          // CHỈ nạp file cục bộ (tự log kết quả) — KHÔNG tải mạng lúc start.
   loadCustom();
+  loadWhitelist();
   cleanupCustom();
   scheduleNextDaily();        // tự tải lại vào giờ đã cấu hình hàng ngày
   // Dọn custom hết hạn mỗi giờ.
@@ -540,7 +659,7 @@ export function startScheduler() {
   t.unref?.();
 
   const s = getSettings();
-  console.log(`[FRPControl] Firewall: chặn panel ${s.firewallEnabled ? 'BẬT' : 'tắt'} · API ${s.firewallApiEnabled ? 'bật' : 'tắt'} · tự cập nhật ${s.firewallAutoUpdate ? `${updateTime()} hàng ngày` : 'tắt'} · custom ${customList.length} mục.`);
+  console.log(`[FRPControl] Firewall: chặn panel ${s.firewallEnabled ? 'BẬT' : 'tắt'} · API ${s.firewallApiEnabled ? 'bật' : 'tắt'} · tự cập nhật ${s.firewallAutoUpdate ? `${updateTime()} hàng ngày` : 'tắt'} · custom ${customList.length} mục · whitelist ${whiteList.length} mục.`);
   if (s.firewallEnabled && !ok) {
     console.warn(`[FRPControl] ⚠ Firewall ĐANG BẬT nhưng chưa có blacklist -> mọi IP được cho qua. Bấm "Cập nhật blacklist ngay" hoặc chờ ${updateTime()}.`);
   }
@@ -594,6 +713,7 @@ export function stats() {
     memoryBytes: v4.byteLength + v6lo.length * 32,
     hits,
     customCount: customActiveCount(),
+    whitelistCount: whiteList.length,
     lastError,
     sourceUrl: firewallSourceList()[0] || '',   // (cũ) nguồn đầu — giữ tương thích UI cũ
     labelCount: meta?.labelCount ?? 0,           // số nhãn (reason) khác nhau lấy từ list nguồn

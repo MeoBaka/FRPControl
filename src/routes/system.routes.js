@@ -56,5 +56,9 @@ router.delete('/firewall/keys/:id', requirePermission('firewall.keys'), fw.delet
 router.get('/firewall/custom', requirePermission('firewall.view'), fw.listCustom);
 router.post('/firewall/custom', requirePermission('firewall.update'), fw.addBlock);
 router.delete('/firewall/custom', requirePermission('firewall.update'), fw.removeBlock);
+// Whitelist (cho phép đi qua dù nằm trong blacklist)
+router.get('/firewall/whitelist', requirePermission('firewall.view'), fw.listWhitelist);
+router.post('/firewall/whitelist', requirePermission('firewall.update'), fw.addWhitelist);
+router.delete('/firewall/whitelist', requirePermission('firewall.update'), fw.removeWhitelist);
 
 export default router;

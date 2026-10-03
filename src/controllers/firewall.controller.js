@@ -20,15 +20,17 @@ export function check(req, res) {
   const ips = collectIps(req);
   if (!ips.length) return res.status(400).json({ error: 'Thiếu IP. Dùng ?ip=1.2.3.4 hoặc body {"ips":["..."]}.' });
   if (ips.length > MAX_BATCH) return res.status(413).json({ error: `Tối đa ${MAX_BATCH} IP mỗi request.` });
-  // reason: lý do chặn (custom) hoặc nhãn cuối dòng trong list nguồn; source: 'custom' | 'list' | ''
+  // reason: lý do (whitelist/custom) hoặc nhãn cuối dòng trong list nguồn; source: 'whitelist' | 'custom' | 'list' | ''
+  // whitelisted=true -> IP được cho qua dù nằm trong blacklist (overridden = mục chặn đáng lẽ áp dụng).
   const results = ips.map((ip) => {
     const r = bl.lookup(ip);
-    return { ip, blacklisted: r.blacklisted, reason: r.reason, source: r.source };
+    return { ip, blacklisted: r.blacklisted, reason: r.reason, source: r.source, whitelisted: r.whitelisted, overridden: r.overridden };
   });
   res.json({
     ready: bl.isLoaded(),
     count: results.length,
     blacklisted: results.filter((r) => r.blacklisted).length,
+    whitelisted: results.filter((r) => r.whitelisted).length,
     results,
   });
 }
@@ -101,6 +103,27 @@ export function removeBlock(req, res) {
   if (!ip) return res.status(400).json({ error: 'Thiếu ip.' });
   if (!bl.removeCustom(ip)) return res.status(404).json({ error: 'Không có IP này trong danh sách chặn thủ công.' });
   req._auditDetail = `bỏ chặn IP "${ip}"`;
+  res.json({ removed: true });
+}
+
+// ---------------- Whitelist (cho phép đi qua dù bị chặn) ----------------
+export function listWhitelist(req, res) { res.json({ whitelist: bl.listWhitelist() }); }
+export function addWhitelist(req, res) {
+  const ip = String(req.body?.ip || '').trim();
+  if (!ip) return res.status(400).json({ error: 'Thiếu ip.' });
+  try {
+    const rec = bl.addWhitelist(ip, { reason: req.body?.reason, by: req.auth?.user?.username || 'admin' });
+    req._auditDetail = `whitelist IP "${ip}"${rec.reason ? ` (${rec.reason})` : ''}`;
+    return res.status(201).json({ whitelisted: rec });
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+}
+export function removeWhitelist(req, res) {
+  const ip = String(req.query.ip || req.body?.ip || '').trim();
+  if (!ip) return res.status(400).json({ error: 'Thiếu ip.' });
+  if (!bl.removeWhitelist(ip)) return res.status(404).json({ error: 'Không có IP này trong whitelist.' });
+  req._auditDetail = `bỏ whitelist IP "${ip}"`;
   res.json({ removed: true });
 }
 
