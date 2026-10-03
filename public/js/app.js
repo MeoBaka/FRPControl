@@ -476,6 +476,20 @@ window.App = (() => {
     route();
   }
 
+  // Nhãn phiên bản FRPControl ở góc dưới phải (dữ liệu từ /api/health). Hiện trên mọi màn hình,
+  // kể cả đăng nhập; bấm vào để xem đủ (commit, nhánh, lúc server khởi động).
+  function renderVersion(h) {
+    const el = document.getElementById('app-version');
+    if (!el || !h || !h.version) return;
+    const parts = [`FRPControl v${h.version}`];
+    if (h.commit) parts.push(`commit ${h.commit}${h.branch ? ` (${h.branch})` : ''}`);
+    if (h.startedAt) parts.push(`server khởi động ${new Date(h.startedAt).toLocaleString('vi-VN')}`);
+    el.textContent = `v${h.version}${h.commit ? ` · ${h.commit}` : ''}`;
+    el.title = parts.join(' · ');
+    el.onclick = () => UI.toast(parts.join(' · '), 'info');
+    el.hidden = false;
+  }
+
   async function init() {
     window.addEventListener('hashchange', route);
     // CHẶN native form submit toàn cục (SPA dùng AJAX): tránh submit kiểu GET đẩy toàn bộ
@@ -492,6 +506,7 @@ window.App = (() => {
     });
     try {
       const h = await API.health();
+      renderVersion(h);
       Store.state.encryption = h.encryption;
       if (h.siteName) Store.state.settings.siteName = h.siteName;
       if (h.loginSubtitle !== undefined) Store.state.settings.loginSubtitle = h.loginSubtitle;
