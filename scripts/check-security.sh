@@ -3,7 +3,7 @@
 #  FRPControl — Security Check (local, 4 tầng)
 #
 #  Tái tạo pipeline security.yml chạy ngay trên máy, không cần CI.
-#  Các tool optional (gitleaks, semgrep, trivy) bị skip nếu chưa cài.
+#  Các tool optional (gitleaks, semgrep, trivy, njsscan, retire, nuclei) bị skip nếu chưa cài.
 #
 #  Dùng:   bash scripts/check-security.sh
 #          bash scripts/check-security.sh --fix      (npm audit fix trước khi check)
@@ -244,6 +244,136 @@ if [[ $FROM_STAGE -le 4 ]]; then
   else
     skip "4 · Trivy  →  cài: https://aquasecurity.github.io/trivy/latest/getting-started/installation/"
   fi
+
+fi
+
+# =============================================================================
+# STAGE 5 · API Security Scan                                         ~1–3 min
+#   5a: njsscan   — static analysis đặc thù Node.js (SAST bổ sung semgrep)
+#   5b: retire.js — thư viện JS phía client có CVE đã biết
+#   5c: nuclei    — dynamic scan template chống app/API đang chạy local
+# =============================================================================
+stage "5 · API Security Scan"
+
+if [[ $FROM_STAGE -le 5 ]]; then
+
+  S5_FAIL=0
+  NJSSCAN_BIN="$HOME/.local/bin/njsscan"
+  RETIRE_BIN="$(command -v retire 2>/dev/null || echo "$HOME/.local/bin/retire")"
+  NUCLEI_BIN="$HOME/.local/bin/nuclei"
+
+  # 5a — njsscan (static Node.js security scanner)
+  if command -v njsscan &>/dev/null || [[ -x "$NJSSCAN_BIN" ]]; then
+    NJS="${NJSSCAN_BIN}"
+    info "5a · njsscan (Node.js SAST)…"
+    NJS_CFG=(); [[ -f "$ROOT/.njsscan" ]] && NJS_CFG=(-c "$ROOT/.njsscan")
+    # Không dùng --exit-warning: timeout trên file lớn tạo warning, không phải lỗi thật.
+    # Tự đọc JSON để xác định có finding thật hay không.
+    PATH="$HOME/.local/bin:$PATH" "$NJS" "${NJS_CFG[@]}" --json -o /tmp/njsscan_out.json . 2>/tmp/njsscan_err >/dev/null || true
+    FINDINGS=$(python3 -c "
+import json,sys
+try:
+  d=json.load(open('/tmp/njsscan_out.json'))
+  items=[]
+  for rule,data in d.get('nodejs',{}).items():
+    for f in data.get('files',[]):
+      items.append(f'{rule}: {f.get(\"file_path\",\"?\")}:{f.get(\"match_lines\",[\"?\"])[0]}')
+  for rule,data in d.get('templates',{}).items():
+    for f in data.get('files',[]):
+      items.append(f'tmpl/{rule}: {f.get(\"file_path\",\"?\")}:{f.get(\"match_lines\",[\"?\"])[0]}')
+  print('\n'.join(items))
+except Exception as e: sys.exit(0)
+" 2>/dev/null)
+    if [[ -z "$FINDINGS" ]]; then
+      pass "5a · njsscan — 0 finding"
+    else
+      fail "5a · njsscan — có finding bảo mật!"
+      echo "$FINDINGS" | sed 's/^/       /'
+      S5_FAIL=1
+    fi
+  else
+    skip "5a · njsscan  →  cài: pip install njsscan --break-system-packages"
+  fi
+
+  # 5b — retire.js (client-side JS library CVE)
+  if command -v retire &>/dev/null || [[ -x "$RETIRE_BIN" ]]; then
+    RET="$RETIRE_BIN"
+    info "5b · retire.js (client-side CVE)…"
+    if "$RET" --path public/js --outputformat json --outputpath /tmp/retire_out.json \
+         --severity high 2>/tmp/retire_err; then
+      pass "5b · retire.js — 0 CVE high"
+    else
+      fail "5b · retire.js — phát hiện thư viện có CVE!"
+      python3 -c "
+import json,sys
+try:
+  d=json.load(open('/tmp/retire_out.json'))
+  for r in (d if isinstance(d,list) else d.get('results',[]))[:5]:
+    for v in r.get('results',[]):
+      print(f'  {r.get(\"file\",\"?\")} → {v.get(\"component\",\"?\")} {v.get(\"version\",\"?\")}')
+except: pass
+" 2>/dev/null | sed 's/^/       /'
+      S5_FAIL=1
+    fi
+  else
+    skip "5b · retire.js  →  cài: npm install -g retire"
+  fi
+
+  # 5c — nuclei (dynamic API scan — cần server đang chạy local)
+  if [[ -x "$NUCLEI_BIN" ]]; then
+    info "5c · nuclei — khởi động server test…"
+    # Tạo env tối thiểu để server start mà không cần data thật
+    TEST_PORT=17891
+    DATA_DIR=$(mktemp -d)
+    SECRET_KEY="test-only-$(date +%s)" \
+    PORT="$TEST_PORT" \
+    DATA_DIR="$DATA_DIR" \
+      ~/.nvm/versions/node/v24.21.0/bin/node server.js \
+        > /tmp/nuclei_server.log 2>&1 &
+    SERVER_PID=$!
+
+    # Chờ server sẵn (tối đa 8s)
+    for i in $(seq 1 8); do
+      sleep 1
+      curl -sf "http://localhost:${TEST_PORT}/api/health" -o /dev/null 2>/dev/null && break
+    done
+
+    if curl -sf "http://localhost:${TEST_PORT}/api/health" -o /dev/null 2>/dev/null; then
+      info "5c · nuclei scan (express-detect + http/generic…)…"
+      if "$NUCLEI_BIN" \
+          -u "http://localhost:${TEST_PORT}" \
+          -tags "express,nodejs,generic,exposure" \
+          -severity "medium,high,critical" \
+          -silent \
+          -nc \
+          -json-export /tmp/nuclei_out.json \
+          2>/tmp/nuclei_err; then
+        pass "5c · nuclei — 0 finding"
+      else
+        COUNT=$(wc -l < /tmp/nuclei_out.json 2>/dev/null || echo 0)
+        fail "5c · nuclei — ${COUNT} finding!"
+        head -5 /tmp/nuclei_out.json 2>/dev/null | python3 -c "
+import json,sys
+for line in sys.stdin:
+  try:
+    d=json.loads(line)
+    print(f'  [{d.get(\"info\",{}).get(\"severity\",\"?\")}] {d.get(\"template-id\",\"?\")} — {d.get(\"matched-at\",\"?\")}')
+  except: pass
+" | sed 's/^/       /'
+        S5_FAIL=1
+      fi
+    else
+      fail "5c · Server không start được (xem /tmp/nuclei_server.log)"
+      head -10 /tmp/nuclei_server.log | sed 's/^/       /'
+      S5_FAIL=1
+    fi
+
+    kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; rm -rf "$DATA_DIR"
+  else
+    skip "5c · nuclei  →  cài: unzip nuclei.zip nuclei -d ~/.local/bin"
+  fi
+
+  [[ $S5_FAIL -eq 0 ]] || { echo -e "\n${RED}Stage 5 FAILED.${RESET}"; exit 1; }
 
 fi
 

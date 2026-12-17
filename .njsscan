@@ -1,0 +1,19 @@
+# njsscan config — false positive suppressions
+# Xem: https://github.com/ajinabraham/njsscan#suppress-findings
+
+ignore-filenames:
+  - "*.min.js"
+
+ignore-paths:
+  - node_modules
+  - ".git"
+
+ignore-rules:
+  # config.js:80 — đọc từ env var (process.env.SECRET_KEY), không hardcode
+  - node_secret
+  # app.js:348 — so sánh URL hash location.hash, không phải credential
+  - node_timing_attack
+  # user.service.js:100 — so sánh string literal 'disabled', không liên quan auth bypass
+  - node_username
+  # system.controller.js:259 — /^[a-zA-Z0-9.-]+$/ không có backtracking, không ReDoS
+  - regex_dos
