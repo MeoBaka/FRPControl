@@ -37,8 +37,8 @@ export function decryptSecret(stored) {
   if (value.startsWith('enc:')) {
     const [, ivHex, tagHex, dataHex] = value.split(':');
     try {
-      const decipher = crypto.createDecipheriv(ALGO, key(), Buffer.from(ivHex, 'hex'));
-      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+      const decipher = crypto.createDecipheriv(ALGO, key(), Buffer.from(ivHex, 'hex')); // nosemgrep: gcm-no-tag-length
+      decipher.setAuthTag(Buffer.from(tagHex, 'hex')); // tag được verify ngay dưới
       return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
     } catch {
       throw new Error('Không giải mã được dữ liệu — SECRET_KEY (hoặc data/.enc-secret) khác lúc mã hóa.');

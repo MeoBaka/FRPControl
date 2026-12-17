@@ -23,8 +23,10 @@ info()  { echo -e "  ${DIM}→${RESET}  $*"; }
 stage() { echo -e "\n${BOLD}${CYAN}═══ STAGE $* ${RESET}"; }
 hr()    { echo -e "${DIM}────────────────────────────────────────────────────${RESET}"; }
 
-# ── node binary ──────────────────────────────────────────────────────────────
-# Dùng node trên PATH; fallback về nvm nếu không tìm thấy.
+# ── mở rộng PATH — thêm vị trí phổ biến của các tool trên máy này ───────────
+export PATH="$HOME/.local/bin:$HOME/go/bin:$HOME/.cargo/bin:$PATH"
+
+# node: fallback về nvm nếu chưa có trên PATH.
 if ! command -v node &>/dev/null; then
   NVM_NODE=$(ls "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -1)
   if [[ -n "$NVM_NODE" ]]; then

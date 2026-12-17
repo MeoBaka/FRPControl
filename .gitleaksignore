@@ -1,0 +1,2 @@
+# False positive: SECURE_KEY_ALPHABET là bảng ký tự để sinh key, không phải key thật.
+9f87b12621c2214688c828e37f14ea68f761d1e6:public/js/pages/node-proxies.js:generic-api-key:26
