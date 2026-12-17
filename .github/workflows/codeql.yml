@@ -1,0 +1,38 @@
+name: CodeQL
+
+# Tương đương codeql.yml của FRPCustom — chạy độc lập.
+on:
+  push:
+    branches: [main, meobaka]
+  pull_request:
+  schedule:
+    # Quét lại mỗi thứ Hai 04:00 UTC dù không có push mới.
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: CodeQL · JavaScript / security-extended
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript
+          queries: security-extended
+
+      # Autobuild cho Node không làm gì đặc biệt (không có bước compile),
+      # nhưng giữ lại để CodeQL có thể trace dynamic require nếu cần.
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:javascript

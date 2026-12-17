@@ -1,0 +1,191 @@
+name: Security
+
+# Pipeline bảo mật 4 tầng — tương đương security.yml của FRPCustom.
+on:
+  push:
+    branches: [main, meobaka]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  # ═══════════════════════════════════════════════════════════════
+  # STAGE 1 · Secrets & Syntax                      ~10-30 s
+  #   · 1a và 1b chạy song song.
+  #   · Cả 2 phải green thì Stage 2 mới chạy.
+  # ═══════════════════════════════════════════════════════════════
+
+  s1-secrets:
+    name: "1a · Gitleaks"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # cần toàn bộ history để quét
+
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}  # cần nếu repo private
+
+  s1-syntax:
+    name: "1b · Syntax check (node --check)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check all JS files
+        run: |
+          find src public/js scripts -name '*.js' -print0 | xargs -0 node --check
+          node --check server.js
+
+  # ═══════════════════════════════════════════════════════════════
+  # STAGE 2 · Static Analysis                        ~1-3 min
+  #   · 2a và 2b chạy song song sau khi Stage 1 green.
+  # ═══════════════════════════════════════════════════════════════
+
+  s2-audit:
+    name: "2a · npm audit + lockfile integrity"
+    needs: [s1-secrets, s1-syntax]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # npm ci: xác minh package-lock.json khớp đúng, không cho phép lệch.
+      - name: Verify lockfile integrity
+        run: npm ci --ignore-scripts
+
+      # Fail nếu có CVE từ mức high trở lên trong deps trực tiếp + transitive.
+      - name: npm audit (high+)
+        run: npm audit --audit-level=high
+
+  s2-semgrep:
+    name: "2b · Semgrep"
+    needs: [s1-secrets, s1-syntax]
+    runs-on: ubuntu-latest
+    # Semgrep không hỗ trợ dependabot token đúng cách, skip để tránh false error.
+    if: github.actor != 'dependabot[bot]'
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+
+      # p/javascript + p/nodejs: quét lỗ hổng phổ biến trong Node/Express.
+      # SEMGREP_APP_TOKEN (optional): thêm vào repo secrets để dùng rule trả phí.
+      - name: Semgrep scan
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: |
+          semgrep \
+            --config=p/javascript \
+            --config=p/nodejs \
+            --error \
+            --json \
+            --output=/tmp/semgrep.json \
+            . || EXIT=$?
+          # In summary dạng text dù fail.
+          semgrep --config=p/javascript --config=p/nodejs . 2>/dev/null || true
+          exit ${EXIT:-0}
+
+      - name: Upload Semgrep results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-results
+          path: /tmp/semgrep.json
+          if-no-files-found: ignore
+
+  # ═══════════════════════════════════════════════════════════════
+  # STAGE 3 · Install + Verify                      ~1-2 min
+  #   · Sequential: clean install → startup check → đóng gói artifact.
+  #   · e2e placeholder: continue-on-error (chưa có test suite).
+  # ═══════════════════════════════════════════════════════════════
+
+  s3-verify:
+    name: "3 · Install + startup verify"
+    needs: [s2-audit, s2-semgrep]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Clean install — đảm bảo node_modules khớp với lockfile.
+      - name: npm ci (clean install)
+        run: npm ci --ignore-scripts
+
+      # Kiểm tra các module cốt lõi import được (không start server thật).
+      - name: Verify ESM imports
+        run: |
+          node --input-type=module --eval "
+            import('./src/app.js')
+              .then(() => { console.log('ESM import ok'); process.exit(0); })
+              .catch(e => { console.error(e.message); process.exit(1); })
+          "
+
+      # Placeholder — thêm npm test khi có test suite.
+      - name: Run tests
+        continue-on-error: true
+        run: npm test 2>/dev/null || echo "⚠ Chưa có test suite (tiếp tục)"
+
+      # Đóng gói source (không gồm node_modules, .git) để Stage 4 scan.
+      - name: Package source
+        run: |
+          tar czf /tmp/frpcontrol-src.tar.gz \
+            --exclude='.git' \
+            --exclude='node_modules' \
+            --exclude='data' \
+            .
+
+      - name: Upload source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frpcontrol-src
+          path: /tmp/frpcontrol-src.tar.gz
+          retention-days: 1
+
+  # ═══════════════════════════════════════════════════════════════
+  # STAGE 4 · Dependency CVE Scan                   ~30 s
+  #   · Trivy quét package-lock.json trong artifact từ Stage 3.
+  #   · Fail nếu có CVE từ MEDIUM trở lên.
+  # ═══════════════════════════════════════════════════════════════
+
+  s4-trivy:
+    name: "4 · Trivy CVE scan (deps)"
+    needs: [s3-verify]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frpcontrol-src
+          path: /tmp/artifact
+
+      - name: Extract artifact
+        run: |
+          mkdir -p /tmp/scan-target
+          tar xzf /tmp/artifact/frpcontrol-src.tar.gz -C /tmp/scan-target
+
+      # Trivy quét package-lock.json — tìm CVE trong npm deps.
+      - name: Trivy fs scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: /tmp/scan-target
+          scanners: vuln
+          severity: MEDIUM,HIGH,CRITICAL
+          exit-code: '1'
+          format: table

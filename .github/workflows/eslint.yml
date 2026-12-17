@@ -1,0 +1,35 @@
+name: ESLint
+
+# Tương đương golangci-lint.yml của FRPCustom — chạy độc lập.
+on:
+  push:
+    branches: [main, meobaka]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eslint:
+    name: ESLint + syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install devDeps
+        run: npm install --no-audit --no-fund
+
+      # ESLint parse + rule check toàn bộ codebase.
+      - name: ESLint
+        run: npx eslint .
+
+      # node --check: bắt lỗi cú pháp ESM mà ESLint có thể bỏ qua.
+      - name: Syntax check (node --check)
+        run: |
+          find src public/js scripts -name '*.js' -print0 | xargs -0 node --check
+          node --check server.js
