@@ -1,6 +1,6 @@
 {
   "name": "frpcontrol",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Dashboard quản lý nhiều FRP (frps/frpc) instance thông qua Admin API — Node.js, file-based storage, TailwindCSS.",
   "type": "module",
   "main": "server.js",
