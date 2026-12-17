@@ -53,17 +53,58 @@ function proxyInfoHtml(p) {
     </div>` : ''}
   </div>`;
 }
+function proxyV2SpecHtml(v2) {
+  const F = Fmt;
+  if (!v2 || !v2.spec) return '';
+  const spec = v2.spec;
+  const typeSpec = spec[spec.type] || {};
+  const transport = typeSpec.transport || {};
+  const lbGroup = typeSpec.loadBalancer?.group;
+  const domains = typeSpec.customDomains || [];
+  const subdomain = typeSpec.subdomain;
+  const locations = typeSpec.locations || [];
+  const hostRewrite = typeSpec.hostHeaderRewrite;
+
+  const badges = [];
+  if (transport.useEncryption) badges.push('<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30">🔒 Mã hoá</span>');
+  if (transport.useCompression) badges.push('<span class="text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-400 border border-violet-500/30">⚡ Nén</span>');
+  if (transport.bandwidthLimit) badges.push(`<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">↕ ${F.escapeHtml(transport.bandwidthLimit)}</span>`);
+  if (lbGroup) badges.push(`<span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-700/40 text-zinc-300 border border-zinc-600/40">LB: ${F.escapeHtml(lbGroup)}</span>`);
+
+  if (!badges.length && !domains.length && !subdomain && !locations.length && !hostRewrite) return '';
+
+  let html = '<div class="rounded-lg bg-zinc-800/40 border border-zinc-700/60 p-3 mb-4">';
+  html += '<div class="text-[11px] text-zinc-500 mb-2 flex items-center gap-1.5">Transport & Config <span class="text-zinc-700">— frps v2 API</span></div>';
+  if (badges.length) html += `<div class="flex flex-wrap gap-1.5 mb-2">${badges.join('')}</div>`;
+  if (domains.length) html += `<div class="text-xs mt-1"><span class="text-zinc-500">Custom Domains:</span> <span class="text-zinc-300 font-mono">${domains.map((d) => F.escapeHtml(d)).join(', ')}</span></div>`;
+  if (subdomain) html += `<div class="text-xs mt-1"><span class="text-zinc-500">Subdomain:</span> <span class="text-zinc-300 font-mono">${F.escapeHtml(subdomain)}</span></div>`;
+  if (locations.length) html += `<div class="text-xs mt-1"><span class="text-zinc-500">Locations:</span> <span class="text-zinc-300 font-mono">${locations.map((l) => F.escapeHtml(l)).join(', ')}</span></div>`;
+  if (hostRewrite) html += `<div class="text-xs mt-1"><span class="text-zinc-500">Host Rewrite:</span> <span class="text-zinc-300 font-mono">${F.escapeHtml(hostRewrite)}</span></div>`;
+  html += '</div>';
+  return html;
+}
+
 function openTrafficModal(providerId, proxy) {
   const name = typeof proxy === 'string' ? proxy : proxy.name;
   UI.openModal({
     title: `Chi tiết proxy — ${name}`,
-    body: `${proxyInfoHtml(typeof proxy === 'object' ? proxy : null)}<div id="tf-body" class="min-h-[180px] flex items-center justify-center">${UI.spinner()}</div>`,
+    body: `${proxyInfoHtml(typeof proxy === 'object' ? proxy : null)}<div id="v2-spec"></div><div id="tf-body" class="min-h-[180px] flex items-center justify-center">${UI.spinner()}</div>`,
     footer: UI.btn('Đóng', { attrs: 'data-modal-close' }),
     size: 'lg',
     onMount(root) {
-      API.traffic(providerId, name)
-        .then((data) => { root.querySelector('#tf-body').innerHTML = trafficChartHtml(data); })
-        .catch((err) => { root.querySelector('#tf-body').innerHTML = UI.errorBox('Không lấy được traffic.', err.message); });
+      Promise.all([
+        API.traffic(providerId, name).catch(() => null),
+        API.proxyV2(providerId, name).catch(() => null),
+      ]).then(([trafficData, v2]) => {
+        const specEl = root.querySelector('#v2-spec');
+        if (specEl && v2) specEl.innerHTML = proxyV2SpecHtml(v2);
+        const tfEl = root.querySelector('#tf-body');
+        if (trafficData) tfEl.innerHTML = trafficChartHtml(trafficData);
+        else tfEl.innerHTML = '<p class="text-sm text-zinc-500 text-center py-6">Chưa có dữ liệu traffic cho proxy này.</p>';
+      }).catch((err) => {
+        const tfEl = root.querySelector('#tf-body');
+        if (tfEl) tfEl.innerHTML = UI.errorBox('Không lấy được dữ liệu.', err.message);
+      });
     },
   });
 }

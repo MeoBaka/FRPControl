@@ -112,6 +112,11 @@ export function getClient(instance, key) {
   return callFrpApi(instance, `/api/clients/${encodeURIComponent(key)}`);
 }
 
+/** Chi tiết v2 của 1 proxy theo tên — spec đầy đủ (transport, loadBalancer, domains, subdomain…). */
+export function getProxyV2(instance, name) {
+  return callV2(instance, `/api/v2/proxies/${encodeURIComponent(name)}`);
+}
+
 /** Xóa proxy offline: v2 POST /api/v2/system/prune (trả {cleared,total}) hoặc v1 DELETE /api/proxies?status=offline. */
 export function clearOfflineProxies(instance) {
   return v2OrV1(

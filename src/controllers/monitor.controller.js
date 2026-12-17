@@ -346,6 +346,15 @@ export async function providerClient(req, res, next) {
   }
 }
 
+/** [frps] Chi tiết v2 của 1 proxy (spec đầy đủ: transport, loadBalancer, domains…). */
+export async function providerProxy(req, res, next) {
+  const instance = await loadFrps(req, res);
+  if (!instance) return;
+  try {
+    res.json(await frps.getProxyV2(instance, req.params.name));
+  } catch (err) { next(err); }
+}
+
 /** [frps] Xóa các proxy offline. */
 export async function clearOffline(req, res, next) {
   const instance = await loadFrps(req, res);

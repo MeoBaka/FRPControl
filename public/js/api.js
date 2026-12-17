@@ -98,6 +98,10 @@ window.API = (() => {
     firewallListWhitelist: () => request('GET', '/system/firewall/whitelist'),
     firewallAddWhitelist: (p) => request('POST', '/system/firewall/whitelist', p),
     firewallRemoveWhitelist: (ip) => request('DELETE', `/system/firewall/whitelist?ip=${encodeURIComponent(ip)}`),
+    firewallAutoWhitelist: () => request('GET', '/system/firewall/auto-whitelist'),
+    firewallAutoWhitelistSync: () => request('POST', '/system/firewall/auto-whitelist/sync'),
+    firewallFrpsSyncStatus: () => request('GET', '/system/firewall/frps-sync'),
+    firewallFrpsSync: () => request('POST', '/system/firewall/frps-sync'),
 
     // Instances (provider = frps, node = frpc)
     listInstances: () => request('GET', '/instances'),
@@ -119,6 +123,7 @@ window.API = (() => {
     client: (id, key) => request('GET', `/monitor/${id}/clients/${encodeURIComponent(key)}`),
     clearOffline: (id) => request('DELETE', `/monitor/${id}/proxies/offline`),
     traffic: (id, name) => request('GET', `/monitor/${id}/traffic/${encodeURIComponent(name)}`),
+    proxyV2: (id, name) => request('GET', `/monitor/${id}/proxies/${encodeURIComponent(name)}`),
     providerFirewall: (id) => request('GET', `/monitor/${id}/firewall`),
     putProviderFirewall: (id, body) => request('PUT', `/monitor/${id}/firewall`, body),
     // Anti-Attack (fork)

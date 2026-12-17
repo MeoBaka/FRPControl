@@ -83,7 +83,25 @@ window.Fmt = (() => {
   }
 
   function typeTag(type) {
-    return `<span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-zinc-700/40 text-zinc-300 border border-zinc-600/40">${escapeHtml(type)}</span>`;
+    const t = String(type || '').toLowerCase();
+    const colorMap = {
+      tcp: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
+      'tcp+udp': 'bg-blue-500/15 text-blue-400 border-blue-500/30',
+      udp: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
+      http: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+      https: 'bg-teal-500/15 text-teal-400 border-teal-500/30',
+      tcpmux: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30',
+      stcp: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
+      'stcp+sudp': 'bg-violet-500/15 text-violet-400 border-violet-500/30',
+      sudp: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+      xtcp: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+      'xtcp+xudp': 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+      xudp: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+      mc: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
+      pe: 'bg-orange-500/15 text-orange-400 border-orange-500/30',
+    };
+    const cls = colorMap[t] || 'bg-zinc-700/40 text-zinc-300 border-zinc-600/40';
+    return `<span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${cls}">${escapeHtml(type)}</span>`;
   }
 
   // Pill trạng thái: online/running = xanh, error/closed = đỏ, khác = vàng/xám
