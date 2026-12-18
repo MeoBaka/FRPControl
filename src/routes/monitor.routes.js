@@ -20,6 +20,7 @@ router.get('/:id/clients', canView, ctrl.providerClients);
 router.get('/:id/clients/:key', canView, ctrl.providerClient);
 router.get('/:id/traffic/:name', canView, ctrl.proxyTraffic);
 router.get('/:id/proxies/:name', canView, ctrl.providerProxy);
+router.get('/:id/proxies/:name/secure/sessions', canView, ctrl.providerProxySecureSessions);
 router.delete('/:id/proxies/offline', instanceCap('proxies.delete', 'update'), ctrl.clearOffline);
 
 // frps — firewall native (fork)

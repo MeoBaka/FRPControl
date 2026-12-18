@@ -355,6 +355,19 @@ export async function providerProxy(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/** [frps] Các phiên Secure Access đang mở khóa của 1 proxy. */
+export async function providerProxySecureSessions(req, res, next) {
+  const instance = await loadFrps(req, res);
+  if (!instance) return;
+  try {
+    const sessions = await frps.getProxySecureSessions(instance, req.params.name);
+    res.json(Array.isArray(sessions) ? sessions : []);
+  } catch (err) {
+    if (err && err.upstreamStatus === 404) return res.json([]);
+    next(err);
+  }
+}
+
 /** [frps] Xóa các proxy offline. */
 export async function clearOffline(req, res, next) {
   const instance = await loadFrps(req, res);

@@ -132,7 +132,11 @@ window.Fmt = (() => {
     const NAMES = { link: 'link', basic: 'sign-in', header: 'header', form: 'form', json: 'json', bearer: 'bearer', http: 'header, form, json', line: 'dòng đầu' };
     methods = methods.map((m) => NAMES[m] || m);
     const hours = (Number(s.unlockSeconds) || 43200) / 3600;
-    const parts = [`title "${s.title || ''}"`, methods.join(', '), `mở khóa ${Number.isInteger(hours) ? hours : hours.toFixed(1)}h`];
+    const credCount = Array.isArray(s.credentials) ? s.credentials.length : 0;
+    const keyLabel = credCount > 0
+      ? `"${s.title || ''}" +${credCount} key khác`
+      : `title "${s.title || ''}"`;
+    const parts = [keyLabel, methods.join(', '), `mở khóa ${Number.isInteger(hours) ? hours : hours.toFixed(1)}h`];
     if (Array.isArray(s.allowIPs) && s.allowIPs.length) parts.push(`${s.allowIPs.length} IP được phép`);
     if (Array.isArray(s.trustedIPs) && s.trustedIPs.length) parts.push(`${s.trustedIPs.length} IP tin cậy`);
     return parts.join(' · ');

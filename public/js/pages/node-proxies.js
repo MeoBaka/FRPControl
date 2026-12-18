@@ -630,6 +630,7 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
   const backendMode0 = (plugin0 && plugin0.type) ? 'plugin' : 'direct';
   // Secure Access: methods rỗng = bộ mặc định (link, header, form, json, line); "http" = header + form + json.
   const secure0 = inner0.secure || {};
+  const secCreds0 = Array.isArray(secure0.credentials) ? secure0.credentials : [];
   const secMethods0 = Array.isArray(secure0.methods) && secure0.methods.length ? secure0.methods : SECURE_DEFAULT_METHODS;
   const secHas0 = (m) => secMethods0.includes(m) || (['header', 'form', 'json'].includes(m) && secMethods0.includes('http'));
   const secCheck = (name, on, label, hint) => `<label class="flex items-start gap-2 cursor-pointer"><input type="checkbox" name="${name}" ${on ? 'checked' : ''} class="mt-0.5 rounded bg-zinc-800 border-zinc-700"/><span>${label}<span class="block text-[11px] text-zinc-500">${hint}</span></span></label>`;
@@ -803,6 +804,22 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
                 </div>
                 <p class="text-[11px] text-zinc-500 mt-1">Bí mật khách phải biết. Không khoảng trắng đầu/cuối, không ký tự điều khiển.</p>
               </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-xs text-zinc-400">Thêm key <span class="text-zinc-600">— nhiều người dùng, mỗi người 1 key riêng</span></span>
+                <button type="button" id="sec-cred-add" class="text-xs px-2 py-1 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800"><i class="fa-solid fa-plus"></i> Thêm key</button>
+              </div>
+              <div id="sec-creds" class="space-y-2">${secCreds0.map((cr, i) => `
+                <div class="sec-cred-row grid grid-cols-[1fr_1fr_auto] gap-2 items-start">
+                  <input data-cred-title value="${F.escapeHtml(cr.title || '')}" placeholder="title (vd: user2)" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none" />
+                  <div class="flex gap-1">
+                    <input data-cred-key type="password" value="${F.escapeHtml(cr.key || '')}" placeholder="key" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm font-mono focus:border-brand-500 focus:outline-none" />
+                    <button type="button" data-cred-gen class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs">Gen</button>
+                  </div>
+                  <button type="button" data-cred-del class="px-2.5 py-2 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-800 border border-zinc-700"><i class="fa-solid fa-trash-can"></i></button>
+                </div>`).join('')}</div>
             </div>
 
             <div>
@@ -1061,6 +1078,36 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
         const el = form.elements.secureKey;
         el.type = el.type === 'password' ? 'text' : 'password';
       });
+
+      // Credentials — thêm/xoá/gen key cho từng dòng
+      const secCredsEl = rootEl.querySelector('#sec-creds');
+      const addCredRow = (title = '', key = '') => {
+        const row = document.createElement('div');
+        row.className = 'sec-cred-row grid grid-cols-[1fr_1fr_auto] gap-2 items-start';
+        row.innerHTML = `
+          <input data-cred-title value="${F.escapeHtml(title)}" placeholder="title (vd: user2)" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none" />
+          <div class="flex gap-1">
+            <input data-cred-key type="password" value="${F.escapeHtml(key)}" placeholder="key" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm font-mono focus:border-brand-500 focus:outline-none" />
+            <button type="button" data-cred-gen class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs">Gen</button>
+          </div>
+          <button type="button" data-cred-del class="px-2.5 py-2 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-800 border border-zinc-700"><i class="fa-solid fa-trash-can"></i></button>`;
+        secCredsEl.appendChild(row);
+      };
+      rootEl.querySelector('#sec-cred-add').addEventListener('click', () => addCredRow());
+      secCredsEl.addEventListener('click', (e) => {
+        const del = e.target.closest('[data-cred-del]');
+        if (del) { del.closest('.sec-cred-row').remove(); return; }
+        const gen = e.target.closest('[data-cred-gen]');
+        if (gen) {
+          const keyEl = gen.closest('div').querySelector('[data-cred-key]');
+          if (keyEl.value && !confirm('Thay key này bằng key mới?')) return;
+          keyEl.value = secureGenerateKey();
+        }
+      });
+      secCredsEl.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-cred-show]');
+        if (el) { const k = el.previousElementSibling; k.type = k.type === 'password' ? 'text' : 'password'; }
+      });
       rootEl.querySelector('#secure-options').addEventListener('click', (e) => {
         const b = e.target.closest('[data-secure-copy]');
         if (b) secureCopy(secureUsageValues[Number(b.dataset.secureCopy)] || '');
@@ -1252,6 +1299,22 @@ function buildProxyDefinition(form) {
       if (sEnable) secure.enable = true;
       if (sTitle) secure.title = sTitle;
       if (sKey) secure.key = sKey;
+      // Additional credentials
+      const credRows = form.querySelectorAll('#sec-creds .sec-cred-row');
+      const credentials = [];
+      for (const row of credRows) {
+        const ct = (row.querySelector('[data-cred-title]')?.value || '').trim();
+        const ck = row.querySelector('[data-cred-key]')?.value || '';
+        if (!ct && !ck) continue;
+        if (sEnable) {
+          if (!/^[A-Za-z0-9_-]{1,64}$/.test(ct)) throw new Error(`Credential title "${ct}": 1-64 ký tự chữ, số, "-" hoặc "_".`);
+          if (SECURE_RESERVED_TITLES.includes(ct.toLowerCase())) throw new Error(`Credential title "${ct}" là header HTTP đặc biệt, hãy chọn tên khác.`);
+          if (ck.length < 6 || ck.length > 256) throw new Error(`Credential "${ct}": key phải dài 6-256 ký tự.`);
+          if (ck.trim() !== ck || [...ck].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) throw new Error(`Credential "${ct}": key không được có khoảng trắng đầu/cuối hay ký tự điều khiển.`);
+        }
+        credentials.push({ title: ct, key: ck });
+      }
+      if (credentials.length) secure.credentials = credentials;
       if (methods.length > 0) secure.methods = methods;
       const unlock = Number(g('secureUnlockSeconds')) || 0;
       if (unlock > 0) secure.unlockSeconds = unlock;

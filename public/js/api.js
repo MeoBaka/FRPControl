@@ -124,6 +124,7 @@ window.API = (() => {
     clearOffline: (id) => request('DELETE', `/monitor/${id}/proxies/offline`),
     traffic: (id, name) => request('GET', `/monitor/${id}/traffic/${encodeURIComponent(name)}`),
     proxyV2: (id, name) => request('GET', `/monitor/${id}/proxies/${encodeURIComponent(name)}`),
+    proxySecureSessions: (id, name) => request('GET', `/monitor/${id}/proxies/${encodeURIComponent(name)}/secure/sessions`),
     providerFirewall: (id) => request('GET', `/monitor/${id}/firewall`),
     putProviderFirewall: (id, body) => request('PUT', `/monitor/${id}/firewall`, body),
     // Anti-Attack (fork)

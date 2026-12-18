@@ -84,20 +84,51 @@ function proxyV2SpecHtml(v2) {
   return html;
 }
 
+function sessionsHtml(sessions) {
+  const F = Fmt;
+  if (!Array.isArray(sessions) || !sessions.length) {
+    return '<p class="text-xs text-zinc-500 text-center py-3">Không có phiên nào đang mở khóa.</p>';
+  }
+  const rows = sessions.map((s) => {
+    const loginAt = s.loginAt ? new Date(s.loginAt).toLocaleString('vi-VN') : '—';
+    const expiresAt = s.expiresAt ? new Date(s.expiresAt).toLocaleString('vi-VN') : '—';
+    return `<tr class="border-t border-zinc-700/40 text-xs">
+      <td class="py-1.5 pr-3 font-mono text-zinc-200">${F.escapeHtml(s.ip || '—')}</td>
+      <td class="py-1.5 pr-3 text-zinc-300">${F.escapeHtml(s.title || '—')}</td>
+      <td class="py-1.5 pr-3 text-zinc-400">${loginAt}</td>
+      <td class="py-1.5 pr-3 text-zinc-400">${expiresAt}</td>
+      <td class="py-1.5 text-zinc-400 text-right">${s.connCount ?? 0}</td>
+    </tr>`;
+  }).join('');
+  return `<table class="w-full text-left">
+    <thead><tr class="text-[10px] text-zinc-500 uppercase">
+      <th class="pb-1 pr-3">IP</th><th class="pb-1 pr-3">Key</th>
+      <th class="pb-1 pr-3">Đăng nhập</th><th class="pb-1 pr-3">Hết hạn</th>
+      <th class="pb-1 text-right">Conns</th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
 function openTrafficModal(providerId, proxy) {
   const name = typeof proxy === 'string' ? proxy : proxy.name;
+  const proxyObj = typeof proxy === 'object' ? proxy : null;
+  const hasSecure = proxyObj?.conf?.secure?.enable;
   UI.openModal({
     title: `Chi tiết proxy — ${name}`,
-    body: `${proxyInfoHtml(typeof proxy === 'object' ? proxy : null)}<div id="v2-spec"></div><div id="tf-body" class="min-h-[180px] flex items-center justify-center">${UI.spinner()}</div>`,
+    body: `${proxyInfoHtml(proxyObj)}<div id="v2-spec"></div>${hasSecure ? `<div class="rounded-lg bg-zinc-800/40 border border-zinc-700/60 p-3 mb-4"><div class="text-[11px] text-zinc-500 mb-2">Phiên Secure đang mở khóa</div><div id="sess-body">${UI.spinner()}</div></div>` : ''}<div id="tf-body" class="min-h-[180px] flex items-center justify-center">${UI.spinner()}</div>`,
     footer: UI.btn('Đóng', { attrs: 'data-modal-close' }),
     size: 'lg',
     onMount(root) {
       Promise.all([
         API.traffic(providerId, name).catch(() => null),
         API.proxyV2(providerId, name).catch(() => null),
-      ]).then(([trafficData, v2]) => {
+        API.proxySecureSessions(providerId, name).catch(() => null),
+      ]).then(([trafficData, v2, sessions]) => {
         const specEl = root.querySelector('#v2-spec');
         if (specEl && v2) specEl.innerHTML = proxyV2SpecHtml(v2);
+        const sessEl = root.querySelector('#sess-body');
+        if (sessEl) sessEl.innerHTML = sessionsHtml(sessions);
         const tfEl = root.querySelector('#tf-body');
         if (trafficData) tfEl.innerHTML = trafficChartHtml(trafficData);
         else tfEl.innerHTML = '<p class="text-sm text-zinc-500 text-center py-6">Chưa có dữ liệu traffic cho proxy này.</p>';
