@@ -792,34 +792,43 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
               <span class="block text-[11px] text-zinc-500 mt-0.5">Khách phải xuất trình key trước khi frps chuyển bất cứ thứ gì tới backend; ai không có key bị từ chối. Backend không bao giờ thấy key.</span></span>
           </label>
           <div id="secure-fields" class="space-y-3 ${secure0.enable ? '' : 'hidden'}">
-            <div class="grid grid-cols-2 gap-3">
-              ${input('Custom Title *', 'secureTitle', secure0.title || '', { ph: 'auth  ·  dangnhap', hint: 'Tên mà key đi kèm: header, query, field form, tiền tố dòng. 1-64 ký tự chữ/số/-/_.' })}
-              <div>
-                <label class="block text-xs text-zinc-400 mb-1">Key *</label>
-                <div class="flex gap-1.5">
-                  <input name="secureKey" type="password" autocomplete="new-password" value="${F.escapeHtml(secure0.key || '')}" placeholder="6-256 ký tự"
-                    class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm font-mono focus:border-brand-500 focus:outline-none" />
-                  <button type="button" id="secure-key-show" title="Hiện/ẩn key" class="px-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800"><i class="fa-solid fa-eye"></i></button>
-                  <button type="button" id="secure-key-gen" title="Tạo key ngẫu nhiên 20 ký tự" class="px-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800 text-xs whitespace-nowrap">Tạo key</button>
-                </div>
-                <p class="text-[11px] text-zinc-500 mt-1">Bí mật khách phải biết. Không khoảng trắng đầu/cuối, không ký tự điều khiển.</p>
-              </div>
-            </div>
-
             <div>
-              <div class="flex items-center justify-between mb-1.5">
-                <span class="text-xs text-zinc-400">Thêm key <span class="text-zinc-600">— nhiều người dùng, mỗi người 1 key riêng</span></span>
-                <button type="button" id="sec-cred-add" class="text-xs px-2 py-1 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800"><i class="fa-solid fa-plus"></i> Thêm key</button>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs text-zinc-400">Danh sách user <span class="text-zinc-600">— hàng đầu là tài khoản chính</span></span>
+                <button type="button" id="sec-user-add" class="text-xs px-2 py-1 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800"><i class="fa-solid fa-plus"></i> Thêm user</button>
               </div>
-              <div id="sec-creds" class="space-y-2">${secCreds0.map((cr, i) => `
-                <div class="sec-cred-row grid grid-cols-[1fr_1fr_auto] gap-2 items-start">
-                  <input data-cred-title value="${F.escapeHtml(cr.title || '')}" placeholder="title (vd: user2)" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none" />
-                  <div class="flex gap-1">
-                    <input data-cred-key type="password" value="${F.escapeHtml(cr.key || '')}" placeholder="key" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm font-mono focus:border-brand-500 focus:outline-none" />
-                    <button type="button" data-cred-gen class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs">Gen</button>
-                  </div>
-                  <button type="button" data-cred-del class="px-2.5 py-2 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-800 border border-zinc-700"><i class="fa-solid fa-trash-can"></i></button>
-                </div>`).join('')}</div>
+              <table class="w-full">
+                <thead><tr class="text-[10px] text-zinc-500 uppercase border-b border-zinc-700/60">
+                  <th class="pb-1.5 text-left font-medium pr-2 w-2/5">Tên đăng nhập</th>
+                  <th class="pb-1.5 text-left font-medium pr-2">Key</th>
+                  <th class="pb-1.5 w-8"></th>
+                </tr></thead>
+                <tbody id="sec-users">${(() => {
+                  const allUsers = [{title: secure0.title || '', key: secure0.key || ''}, ...secCreds0];
+                  return allUsers.map((u, i) => {
+                    const isPrimary = i === 0;
+                    const badgeHtml = isPrimary
+                      ? `<span class="shrink-0 text-[10px] px-1 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30">Chính</span>`
+                      : '';
+                    const delHtml = isPrimary
+                      ? `<button type="button" data-user-del class="px-2 py-1.5 rounded-lg text-zinc-700 border border-zinc-800 cursor-not-allowed" disabled title="Không xoá tài khoản chính khi chỉ còn 1"><i class="fa-solid fa-trash-can"></i></button>`
+                      : `<button type="button" data-user-del class="px-2 py-1.5 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-800 border border-zinc-700"><i class="fa-solid fa-trash-can"></i></button>`;
+                    return `<tr class="sec-user-row border-b border-zinc-700/20">
+                      <td class="py-1.5 pr-2"><div class="flex items-center gap-1.5">
+                        ${badgeHtml}
+                        <input data-user-title value="${F.escapeHtml(u.title)}" placeholder="Tên đăng nhập" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-1.5 text-sm focus:border-brand-500 focus:outline-none" />
+                      </div></td>
+                      <td class="py-1.5 pr-2"><div class="flex gap-1">
+                        <input data-user-key type="password" autocomplete="new-password" value="${F.escapeHtml(u.key)}" placeholder="6–256 ký tự" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-1.5 text-sm font-mono focus:border-brand-500 focus:outline-none" />
+                        <button type="button" data-user-show class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"><i class="fa-solid fa-eye text-xs"></i></button>
+                        <button type="button" data-user-gen class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs">Gen</button>
+                      </div></td>
+                      <td class="py-1.5">${delHtml}</td>
+                    </tr>`;
+                  }).join('');
+                })()}</tbody>
+              </table>
+              <p class="text-[11px] text-zinc-500 mt-1.5">Tên đăng nhập 1–64 ký tự chữ/số/-/_. Key 6–256 ký tự, không khoảng trắng đầu/cuối.</p>
             </div>
 
             <div>
@@ -997,8 +1006,9 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
         if (!box) return;
         const t = form.elements.type.value;
         const lineOk = secureLineApplies(t);
-        const title = fv('secureTitle') || '<title>';
-        const rawKey = form.elements.secureKey.value;
+        const firstUserRow = rootEl.querySelector('#sec-users .sec-user-row');
+        const title = (firstUserRow?.querySelector('[data-user-title]')?.value || '').trim() || '<title>';
+        const rawKey = firstUserRow?.querySelector('[data-user-key]')?.value || '';
         const key = rawKey || '<key>';
         const masked = rawKey ? '••••••' : '<key>'; // key chỉ hiện dạng che; Copy mới đưa key thật vào clipboard
         const domains = fv('customDomains').split(',').map((x) => x.trim()).filter(Boolean);
@@ -1064,49 +1074,62 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
         rootEl.querySelector('#secure-badge').classList.toggle('hidden', !on);
         // Bật lần đầu -> để lại một cấu hình chạy được thay vì 2 ô bắt buộc trống.
         if (on) {
-          if (!fv('secureTitle')) form.elements.secureTitle.value = 'auth';
-          if (!form.elements.secureKey.value) form.elements.secureKey.value = secureGenerateKey();
+          const fr = rootEl.querySelector('#sec-users .sec-user-row');
+          if (fr) {
+            const te = fr.querySelector('[data-user-title]');
+            const ke = fr.querySelector('[data-user-key]');
+            if (te && !te.value.trim()) te.value = 'auth';
+            if (ke && !ke.value) ke.value = secureGenerateKey();
+          }
         }
         drawSecureUsage();
       });
-      rootEl.querySelector('#secure-key-gen').addEventListener('click', () => {
-        if (form.elements.secureKey.value && !confirm('Thay key hiện tại bằng key mới? Khách đang dùng key cũ sẽ phải nhập lại.')) return;
-        form.elements.secureKey.value = secureGenerateKey();
-        drawSecureUsage();
-      });
-      rootEl.querySelector('#secure-key-show').addEventListener('click', () => {
-        const el = form.elements.secureKey;
-        el.type = el.type === 'password' ? 'text' : 'password';
-      });
-
-      // Credentials — thêm/xoá/gen key cho từng dòng
-      const secCredsEl = rootEl.querySelector('#sec-creds');
-      const addCredRow = (title = '', key = '') => {
-        const row = document.createElement('div');
-        row.className = 'sec-cred-row grid grid-cols-[1fr_1fr_auto] gap-2 items-start';
-        row.innerHTML = `
-          <input data-cred-title value="${F.escapeHtml(title)}" placeholder="title (vd: user2)" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none" />
-          <div class="flex gap-1">
-            <input data-cred-key type="password" value="${F.escapeHtml(key)}" placeholder="key" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm font-mono focus:border-brand-500 focus:outline-none" />
-            <button type="button" data-cred-gen class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs">Gen</button>
-          </div>
-          <button type="button" data-cred-del class="px-2.5 py-2 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-800 border border-zinc-700"><i class="fa-solid fa-trash-can"></i></button>`;
-        secCredsEl.appendChild(row);
+      // Users table — thêm/xoá/gen/show cho từng dòng
+      const secUsersEl = rootEl.querySelector('#sec-users');
+      const updateDelButtons = () => {
+        const rows = secUsersEl.querySelectorAll('.sec-user-row');
+        const only1 = rows.length === 1;
+        rows.forEach((row, i) => {
+          const btn = row.querySelector('[data-user-del]');
+          if (!btn) return;
+          if (i === 0) { btn.disabled = only1; btn.classList.toggle('cursor-not-allowed', only1); btn.classList.toggle('text-zinc-700', only1); btn.classList.toggle('text-zinc-500', !only1); }
+        });
       };
-      rootEl.querySelector('#sec-cred-add').addEventListener('click', () => addCredRow());
-      secCredsEl.addEventListener('click', (e) => {
-        const del = e.target.closest('[data-cred-del]');
-        if (del) { del.closest('.sec-cred-row').remove(); return; }
-        const gen = e.target.closest('[data-cred-gen]');
+      const addUserRow = (title = '', key = '') => {
+        const tr = document.createElement('tr');
+        tr.className = 'sec-user-row border-b border-zinc-700/20';
+        tr.innerHTML = `
+          <td class="py-1.5 pr-2"><div class="flex items-center gap-1.5">
+            <input data-user-title value="${F.escapeHtml(title)}" placeholder="Tên đăng nhập" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-1.5 text-sm focus:border-brand-500 focus:outline-none" />
+          </div></td>
+          <td class="py-1.5 pr-2"><div class="flex gap-1">
+            <input data-user-key type="password" autocomplete="new-password" value="${F.escapeHtml(key)}" placeholder="6–256 ký tự" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-1.5 text-sm font-mono focus:border-brand-500 focus:outline-none" />
+            <button type="button" data-user-show class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"><i class="fa-solid fa-eye text-xs"></i></button>
+            <button type="button" data-user-gen class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs">Gen</button>
+          </div></td>
+          <td class="py-1.5"><button type="button" data-user-del class="px-2 py-1.5 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-800 border border-zinc-700"><i class="fa-solid fa-trash-can"></i></button></td>`;
+        secUsersEl.appendChild(tr);
+        updateDelButtons();
+      };
+      rootEl.querySelector('#sec-user-add').addEventListener('click', () => { addUserRow(); drawSecureUsage(); });
+      secUsersEl.addEventListener('click', (e) => {
+        const del = e.target.closest('[data-user-del]');
+        if (del && !del.disabled) {
+          del.closest('.sec-user-row').remove();
+          updateDelButtons();
+          drawSecureUsage();
+          return;
+        }
+        const gen = e.target.closest('[data-user-gen]');
         if (gen) {
-          const keyEl = gen.closest('div').querySelector('[data-cred-key]');
+          const keyEl = gen.closest('div').querySelector('[data-user-key]');
           if (keyEl.value && !confirm('Thay key này bằng key mới?')) return;
           keyEl.value = secureGenerateKey();
+          drawSecureUsage();
+          return;
         }
-      });
-      secCredsEl.addEventListener('click', (e) => {
-        const el = e.target.closest('[data-cred-show]');
-        if (el) { const k = el.previousElementSibling; k.type = k.type === 'password' ? 'text' : 'password'; }
+        const show = e.target.closest('[data-user-show]');
+        if (show) { const k = show.previousElementSibling; k.type = k.type === 'password' ? 'text' : 'password'; }
       });
       rootEl.querySelector('#secure-options').addEventListener('click', (e) => {
         const b = e.target.closest('[data-secure-copy]');
@@ -1257,8 +1280,10 @@ function buildProxyDefinition(form) {
   // Secure Access. Ghi cả khi đang tắt nếu còn title/key, để tắt rồi bật lại không mất.
   if (SECURE_PROXY_TYPES.includes(type) && form.elements.secureEnable) {
     const sEnable = form.elements.secureEnable.checked;
-    const sTitle = g('secureTitle');
-    const sKey = form.elements.secureKey.value; // KHÔNG trim: khoảng trắng đầu/cuối là lỗi cần báo
+    const userRows = form.querySelectorAll('#sec-users .sec-user-row');
+    const firstUserRow = userRows[0];
+    const sTitle = (firstUserRow?.querySelector('[data-user-title]')?.value || '').trim();
+    const sKey = firstUserRow?.querySelector('[data-user-key]')?.value || ''; // KHÔNG trim: khoảng trắng đầu/cuối là lỗi cần báo
     if (sEnable || sTitle || sKey) {
       const lineOk = secureLineApplies(type);
       const on = (n) => Boolean(form.elements[n] && form.elements[n].checked);
@@ -1299,18 +1324,18 @@ function buildProxyDefinition(form) {
       if (sEnable) secure.enable = true;
       if (sTitle) secure.title = sTitle;
       if (sKey) secure.key = sKey;
-      // Additional credentials
-      const credRows = form.querySelectorAll('#sec-creds .sec-cred-row');
+      // Additional credentials (hàng 2 trở đi trong bảng users)
       const credentials = [];
-      for (const row of credRows) {
-        const ct = (row.querySelector('[data-cred-title]')?.value || '').trim();
-        const ck = row.querySelector('[data-cred-key]')?.value || '';
+      for (let i = 1; i < userRows.length; i++) {
+        const row = userRows[i];
+        const ct = (row.querySelector('[data-user-title]')?.value || '').trim();
+        const ck = row.querySelector('[data-user-key]')?.value || '';
         if (!ct && !ck) continue;
         if (sEnable) {
-          if (!/^[A-Za-z0-9_-]{1,64}$/.test(ct)) throw new Error(`Credential title "${ct}": 1-64 ký tự chữ, số, "-" hoặc "_".`);
-          if (SECURE_RESERVED_TITLES.includes(ct.toLowerCase())) throw new Error(`Credential title "${ct}" là header HTTP đặc biệt, hãy chọn tên khác.`);
-          if (ck.length < 6 || ck.length > 256) throw new Error(`Credential "${ct}": key phải dài 6-256 ký tự.`);
-          if (ck.trim() !== ck || [...ck].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) throw new Error(`Credential "${ct}": key không được có khoảng trắng đầu/cuối hay ký tự điều khiển.`);
+          if (!/^[A-Za-z0-9_-]{1,64}$/.test(ct)) throw new Error(`User "${ct}": tên đăng nhập 1-64 ký tự chữ, số, "-" hoặc "_".`);
+          if (SECURE_RESERVED_TITLES.includes(ct.toLowerCase())) throw new Error(`User "${ct}": tên là header HTTP đặc biệt, hãy chọn tên khác.`);
+          if (ck.length < 6 || ck.length > 256) throw new Error(`User "${ct}": key phải dài 6-256 ký tự.`);
+          if (ck.trim() !== ck || [...ck].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) throw new Error(`User "${ct}": key không được có khoảng trắng đầu/cuối hay ký tự điều khiển.`);
         }
         credentials.push({ title: ct, key: ck });
       }
