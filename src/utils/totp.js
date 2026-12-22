@@ -57,8 +57,7 @@ export function verifyToken(secretB32, token, window = 1) {
   return false;
 }
 
-/** URI otpauth:// để tạo QR code. */
-export function otpauthURL(secretB32, label, issuer = 'FRPControl') {
-  const l = encodeURIComponent(`${issuer}:${label}`);
-  return `otpauth://totp/${l}?secret=${secretB32}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+/** URI otpauth:// để tạo QR code. Nhãn = đúng tên user (không kèm issuer) -> app Authenticator hiện gọn. */
+export function otpauthURL(secretB32, label) {
+  return `otpauth://totp/${encodeURIComponent(label)}?secret=${secretB32}&algorithm=SHA1&digits=6&period=30`;
 }

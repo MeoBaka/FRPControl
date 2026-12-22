@@ -96,7 +96,7 @@ window.UI = (() => {
     };
     const sizes = { sm: 'text-xs px-2.5 py-1.5', md: 'text-sm px-3 py-2' };
     // type="button" mặc định: nút trong <form> KHÔNG submit kiểu GET (chống lộ field lên URL).
-    return `<button type="button" class="rounded-lg transition ${variants[variant]} ${sizes[size]}" ${attrs}>${label}</button>`;
+    return `<button type="button" class="rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed ${variants[variant]} ${sizes[size]}" ${attrs}>${label}</button>`;
   }
 
   // ---------------- Selector provider/node (top toolbar) ----------------

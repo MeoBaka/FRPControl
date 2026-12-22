@@ -150,7 +150,7 @@ export async function setup2fa(req, res, next) {
     if (req.auth.user.twoFactorEnabled) return res.status(400).json({ error: '2FA đã được bật.' });
     const secret = generateSecret();
     await users.setPending2fa(req.auth.user.id, encryptSecret(secret));
-    res.json({ secret, otpauthUrl: otpauthURL(secret, req.auth.user.username, getSettings().siteName || 'FRPControl') });
+    res.json({ secret, otpauthUrl: otpauthURL(secret, req.auth.user.username) });
   } catch (err) { next(err); }
 }
 
