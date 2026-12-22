@@ -821,6 +821,7 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
                       <td class="py-1.5 pr-2"><div class="flex gap-1">
                         <input data-user-key type="password" autocomplete="new-password" value="${F.escapeHtml(u.key)}" placeholder="6–256 ký tự" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-1.5 text-sm font-mono focus:border-brand-500 focus:outline-none" />
                         <button type="button" data-user-show class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"><i class="fa-solid fa-eye text-xs"></i></button>
+                        <button type="button" data-user-copy title="Copy key" class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"><i class="fa-solid fa-copy text-xs"></i></button>
                         <button type="button" data-user-gen class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs">Gen</button>
                       </div></td>
                       <td class="py-1.5">${delHtml}</td>
@@ -1105,6 +1106,7 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
           <td class="py-1.5 pr-2"><div class="flex gap-1">
             <input data-user-key type="password" autocomplete="new-password" value="${F.escapeHtml(key)}" placeholder="6–256 ký tự" class="flex-1 min-w-0 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-1.5 text-sm font-mono focus:border-brand-500 focus:outline-none" />
             <button type="button" data-user-show class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"><i class="fa-solid fa-eye text-xs"></i></button>
+            <button type="button" data-user-copy title="Copy key" class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"><i class="fa-solid fa-copy text-xs"></i></button>
             <button type="button" data-user-gen class="px-2 rounded-lg border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 text-xs">Gen</button>
           </div></td>
           <td class="py-1.5"><button type="button" data-user-del class="px-2 py-1.5 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-800 border border-zinc-700"><i class="fa-solid fa-trash-can"></i></button></td>`;
@@ -1126,6 +1128,18 @@ function openProxyForm(nodeId, mode, existingDef, variant = 'extended', ctx = {}
           if (keyEl.value && !confirm('Thay key này bằng key mới?')) return;
           keyEl.value = secureGenerateKey();
           drawSecureUsage();
+          return;
+        }
+        const copy = e.target.closest('[data-user-copy]');
+        if (copy) {
+          const keyEl = copy.closest('div').querySelector('[data-user-key]');
+          if (!keyEl?.value) { UI.toast('Key trống.', 'error'); return; }
+          navigator.clipboard.writeText(keyEl.value).then(() => {
+            const icon = copy.querySelector('i');
+            icon.className = 'fa-solid fa-check text-xs';
+            copy.classList.add('text-emerald-400');
+            setTimeout(() => { icon.className = 'fa-solid fa-copy text-xs'; copy.classList.remove('text-emerald-400'); }, 1500);
+          }).catch(() => UI.toast('Không copy được.', 'error'));
           return;
         }
         const show = e.target.closest('[data-user-show]');
