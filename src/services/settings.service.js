@@ -40,6 +40,8 @@ const DEFAULTS = {
   firewallSourceUrl: 'https://raw.githubusercontent.com/bitwire-it/ipblocklist/main/inbound.txt', // (cũ) nguồn đơn — giữ tương thích
   firewallSources: [],        // NHIỀU nguồn (mỗi phần tử 1 URL text IP/CIDR). Rỗng = dùng firewallSourceUrl. Tải hết rồi GỘP.
   firewallAutoUpdate: true,   // tự tải nguồn + build lại mỗi ngày (khi firewall/API bật)
+  firewallAutoWhitelist: true, // tự whitelist IPv4 thật của FRPS/FRPC đang quản lý + tự cập nhật khi IP đổi
+  firewallAutoSyncFrps: true,  // tự đẩy whitelist thành rule allow lên firewall mọi frps (5 phút + khi whitelist đổi)
   firewallUpdateTime: '00:00', // GIỜ chạy tự cập nhật hàng ngày (HH:MM, giờ máy chủ)
 
   // ---- Cache: giữ ấm nền (keep-warm) ----
@@ -145,6 +147,8 @@ export function previewSettings(patch) {
     next.firewallSources = list;
   }
   if (patch.firewallAutoUpdate !== undefined) next.firewallAutoUpdate = bool(patch.firewallAutoUpdate);
+  if (patch.firewallAutoWhitelist !== undefined) next.firewallAutoWhitelist = bool(patch.firewallAutoWhitelist);
+  if (patch.firewallAutoSyncFrps !== undefined) next.firewallAutoSyncFrps = bool(patch.firewallAutoSyncFrps);
   if (patch.firewallUpdateTime !== undefined) {
     const t = String(patch.firewallUpdateTime).trim();
     const m = /^(\d{1,2}):(\d{2})$/.exec(t);

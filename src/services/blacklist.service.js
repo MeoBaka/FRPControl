@@ -595,8 +595,11 @@ export function addWhitelist(input, opts = {}) {
   if (e.v === 4) { rec.lo = e.lo; rec.hi = e.hi; }
   else { rec.loHex = e.lo.toString(16).padStart(32, '0'); rec.hiHex = e.hi.toString(16).padStart(32, '0'); }
 
-  const existed = whiteList.some((x) => x.input === rec.input);
-  whiteList = whiteList.filter((x) => x.input !== rec.input); // thay thế nếu trùng
+  if (whiteList.some((x) => x.auto && x.input === rec.input)) {
+    const err = new Error(`${rec.input} là IP gốc FRPS/FRPC (tự động) — đã được whitelist sẵn, không cần thêm tay.`); err.status = 409; throw err;
+  }
+  const existed = whiteList.some((x) => !x.auto && x.input === rec.input);
+  whiteList = whiteList.filter((x) => x.auto || x.input !== rec.input); // thay thế mục tay nếu trùng
   if (!existed && whiteList.length >= MAX_WHITELIST) {
     const err = new Error(`Whitelist đã đạt trần ${MAX_WHITELIST.toLocaleString()}.`); err.status = 429; throw err;
   }
@@ -609,8 +612,11 @@ export function addWhitelist(input, opts = {}) {
 /** Xóa 1 mục whitelist theo input gốc. Trả true nếu có xóa. */
 export function removeWhitelist(input) {
   const key = String(input).trim();
+  if (!whiteList.some((x) => !x.auto && x.input === key) && whiteList.some((x) => x.auto && x.input === key)) {
+    const err = new Error(`${key} là IP gốc FRPS/FRPC (tự động) — không sửa/xóa được. Bấm "Cập nhật IP gốc" để làm mới.`); err.status = 403; throw err;
+  }
   const before = whiteList.length;
-  whiteList = whiteList.filter((x) => x.input !== key);
+  whiteList = whiteList.filter((x) => x.auto || x.input !== key);
   if (whiteList.length === before) return false;
   rebuildWhiteIndex();
   persistWhitelist();
@@ -618,7 +624,55 @@ export function removeWhitelist(input) {
 }
 
 function publicWhite(e) {
-  return { input: e.input, v: e.v, reason: e.reason || '', addedAt: e.addedAt, addedBy: e.addedBy || '' };
+  const out = { input: e.input, v: e.v, reason: e.reason || '', addedAt: e.addedAt, addedBy: e.addedBy || '' };
+  if (e.auto) Object.assign(out, { auto: true, autoKind: e.autoKind || '', lastSeenAt: e.lastSeenAt || e.addedAt });
+  return out;
+}
+
+
+/**
+ * Đồng bộ các mục whitelist TỰ ĐỘNG = "IP gốc" của FRPS/FRPC (chỉ đọc với người dùng). KHÔNG bao giờ đụng
+ * mục thêm tay; mục tay và IP gốc có thể trùng input (2 bản ghi độc lập).
+ * targets: Map<ip, { kind: 'frps'|'frpc'|'frps+frpc', labels: string[] }>
+ * opts: { graceMs, now, allowRemove } — mục tự động không còn thấy quá graceMs thì gỡ (chỉ khi allowRemove).
+ * Trả { added, removed, updated }.
+ */
+export function syncAutoWhitelist(targets, opts = {}) {
+  const now = opts.now ?? Date.now();
+  const graceMs = opts.graceMs ?? 3600000;
+  const allowRemove = opts.allowRemove !== false;
+  const iso = new Date(now).toISOString();
+  const out = { added: [], removed: [], updated: 0 };
+  let changed = false;
+  for (const [ip, t] of targets) {
+    const p = parseIp(ip);
+    if (!p) continue;
+    const reason = (t.labels || []).join(' · ').slice(0, 200);
+    const rec = whiteList.find((x) => x.auto && x.input === ip);
+    if (rec) {
+      if (rec.reason !== reason || rec.autoKind !== t.kind) { rec.reason = reason; rec.autoKind = t.kind; }
+      rec.lastSeenAt = iso; out.updated += 1; changed = true;
+      continue;
+    }
+    if (whiteList.length >= MAX_WHITELIST) break;
+    const e = parseEntry(ip);
+    if (!e) continue;
+    const nrec = { input: ip, v: e.v, reason, addedAt: iso, addedBy: 'auto', auto: true, autoKind: t.kind, lastSeenAt: iso };
+    if (e.v === 4) { nrec.lo = e.lo; nrec.hi = e.hi; }
+    else { nrec.loHex = e.lo.toString(16).padStart(32, '0'); nrec.hiHex = e.hi.toString(16).padStart(32, '0'); }
+    whiteList.push(nrec); out.added.push(ip); changed = true;
+  }
+  if (allowRemove) {
+    whiteList = whiteList.filter((x) => {
+      if (!x.auto || targets.has(x.input)) return true;
+      const seen = Date.parse(x.lastSeenAt || x.addedAt) || 0;
+      if (now - seen <= graceMs) return true;
+      out.removed.push(x.input); changed = true;
+      return false;
+    });
+  }
+  if (changed) { rebuildWhiteIndex(); persistWhitelist(); }
+  return out;
 }
 export function listWhitelist() { return whiteList.map(publicWhite); }
 export function whitelistCount() { return whiteList.length; }

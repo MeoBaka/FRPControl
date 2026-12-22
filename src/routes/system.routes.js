@@ -60,5 +60,9 @@ router.delete('/firewall/custom', requirePermission('firewall.update'), fw.remov
 router.get('/firewall/whitelist', requirePermission('firewall.view'), fw.listWhitelist);
 router.post('/firewall/whitelist', requirePermission('firewall.update'), fw.addWhitelist);
 router.delete('/firewall/whitelist', requirePermission('firewall.update'), fw.removeWhitelist);
+router.get('/firewall/auto-whitelist', requirePermission('firewall.view'), fw.autoWhitelistStatus);
+router.post('/firewall/auto-whitelist/sync', requirePermission('firewall.update'), fw.autoWhitelistSync);
+router.get('/firewall/frps-sync', requirePermission('firewall.view'), fw.frpsSyncStatus);
+router.post('/firewall/frps-sync', requirePermission('firewall.update'), fw.frpsSyncRun);
 
 export default router;

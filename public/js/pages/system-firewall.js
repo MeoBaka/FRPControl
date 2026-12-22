@@ -109,6 +109,19 @@ Pages['system/firewall'] = {
       <div id="fw-white"></div>
     </div>`) : '';
 
+    // ---- IP gốc FRPS/FRPC (tự động, chỉ đọc) ----
+    const originCard = UI.card('IP gốc FRPS / FRPC (tự động · chỉ đọc)', `<div class="p-4 space-y-3">
+      <div class="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3 text-xs text-zinc-400" id="fw-autowl">Đang tải…</div>
+      <p class="text-[11px] text-zinc-500">IPv4 công khai <b>thật</b> lấy trực tiếp từ hệ thống: FRPC = IP mà frps thấy khi client đang online; FRPS = <span class="font-mono">serverAddr</span> trong config frpc (+ baseUrl nếu là IP công khai). Luôn nằm trong whitelist, <b>không sửa/xóa được</b> — chỉ bấm <b>Cập nhật IP gốc</b> để lấy IP mới (IP cũ không còn thấy sẽ bị gỡ ngay). Tự cập nhật mỗi 5 phút nếu bật trong Cài đặt.</p>
+      <div id="fw-origin"></div>
+    </div>`, canUpdate ? UI.btn('Cập nhật IP gốc', { size: 'sm', variant: 'primary', attrs: 'id="fw-autowl-sync"' }) : '');
+
+    // ---- Sync Firewall -> allow rule của từng FRPS ----
+    const syncCard = UI.card('Sync Firewall → FRPS', `<div class="p-4 space-y-3">
+      <p class="text-[11px] text-zinc-500">Đẩy <b>toàn bộ whitelist</b> (IP thêm tay + IP gốc) thành rule <b class="text-emerald-400">allow</b> ở <b>đầu</b> danh sách rule firewall của từng FRPS (FRPCustom), ghi chú "FRPControl whitelist". Rule khác của frps giữ nguyên. IP gỡ khỏi whitelist thì rule tương ứng bị gỡ khỏi frps. Khi bật <b>Tự Sync</b> (Cài đặt hệ thống), FRPControl tự đẩy mỗi 5 phút và 5 giây sau khi whitelist đổi; nút bên phải để Sync ngay.</p>
+      <div id="fw-frps-sync"></div>
+    </div>`, canUpdate ? UI.btn('Sync Firewall', { size: 'sm', variant: 'primary', attrs: 'id="fw-frps-sync-btn"' }) : '');
+
     // ---- API keys ----
     const keyApiNote = st.apiEnabled ? '' : '<div class="mx-4 mt-3 rounded-lg bg-amber-900/20 border border-amber-700/50 p-2.5 text-[11px] text-amber-200">Firewall API đang <b>tắt</b> — key tạo ở đây chưa dùng được cho tới khi bật "Firewall API" trong <b>Configs</b>.</div>';
     const keysCard = canKeys ? UI.card('API key (chia sẻ tra cứu)',
@@ -120,7 +133,9 @@ Pages['system/firewall'] = {
       ${infoCard}
       ${checkCard}
       ${customCard}
+      ${originCard}
       ${whiteCard}
+      ${syncCard}
       ${keysCard}
       ${docsHtml(location.origin)}
     </div>`;
@@ -178,10 +193,18 @@ Pages['system/firewall'] = {
       });
     }
 
-    // Whitelist
+    // Whitelist (thêm tay) + IP gốc (chỉ đọc) + Sync Firewall
+    const whiteMount = root.querySelector('#fw-white');
+    const originMount = root.querySelector('#fw-origin');
+    const autoMount = root.querySelector('#fw-autowl');
+    const syncMount = root.querySelector('#fw-frps-sync');
+    const drawLists = async () => {
+      const { whitelist } = await API.firewallListWhitelist();
+      drawOrigin(originMount, F, whitelist.filter((w) => w.auto));
+      if (whiteMount) drawWhitelist(whiteMount, F, whitelist.filter((w) => !w.auto));
+    };
+    await Promise.all([drawLists(), drawAutoWhitelist(autoMount, F), drawFrpsSync(syncMount, F)]);
     if (canUpdate) {
-      const whiteMount = root.querySelector('#fw-white');
-      await drawWhitelist(whiteMount, F);
       root.querySelector('#wl-add').addEventListener('click', async () => {
         const ip = root.querySelector('#wl-ip').value.trim();
         if (!ip) { UI.toast('Nhập IP/CIDR.', 'error'); return; }
@@ -189,13 +212,34 @@ Pages['system/firewall'] = {
           await API.firewallAddWhitelist({ ip, reason: root.querySelector('#wl-reason').value.trim() });
           UI.toast(`Đã thêm ${ip} vào whitelist.`, 'success');
           root.querySelector('#wl-ip').value = ''; root.querySelector('#wl-reason').value = '';
-          await drawWhitelist(whiteMount, F);
+          await drawLists();
         } catch (err) { UI.toast('Lỗi: ' + err.message, 'error'); }
       });
       whiteMount.addEventListener('click', async (e) => {
         const del = e.target.closest('[data-unwhite]'); if (!del) return;
-        try { await API.firewallRemoveWhitelist(del.dataset.unwhite); UI.toast('Đã xóa khỏi whitelist.', 'success'); await drawWhitelist(whiteMount, F); }
+        try { await API.firewallRemoveWhitelist(del.dataset.unwhite); UI.toast('Đã xóa khỏi whitelist.', 'success'); await drawLists(); }
         catch (err) { UI.toast('Lỗi: ' + err.message, 'error'); }
+      });
+      root.querySelector('#fw-autowl-sync').addEventListener('click', async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        try {
+          const st = await API.firewallAutoWhitelistSync();
+          const r = st.result || { added: [], removed: [] };
+          UI.toast(`Đã cập nhật IP gốc: +${r.added.length} / -${r.removed.length}.`, 'success');
+          await Promise.all([drawAutoWhitelist(autoMount, F, st), drawLists(), drawFrpsSync(syncMount, F)]);
+        } catch (err) { UI.toast('Lỗi: ' + err.message, 'error'); }
+        finally { b.disabled = false; }
+      });
+      root.querySelector('#fw-frps-sync-btn').addEventListener('click', async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        try {
+          const st = await API.firewallFrpsSync(); const { last } = st;
+          const ok = last.results.filter((r) => r.status === 'synced' || r.status === 'unchanged').length;
+          const bad = last.results.filter((r) => r.status === 'error' || r.status === 'forbidden').length;
+          UI.toast(`Sync Firewall: ${ok}/${last.results.length} FRPS OK${bad ? ` · ${bad} lỗi` : ''}.`, bad ? 'error' : 'success');
+          drawFrpsSync(syncMount, F, st);
+        } catch (err) { UI.toast('Lỗi: ' + err.message, 'error'); }
+        finally { b.disabled = false; }
       });
     }
 
@@ -259,9 +303,77 @@ async function drawCustom(mount, F) {
     <tbody>${rows}</tbody></table></div>`;
 }
 
-async function drawWhitelist(mount, F) {
-  const { whitelist } = await API.firewallListWhitelist();
-  if (!whitelist.length) { mount.innerHTML = '<p class="text-sm text-zinc-500">Chưa có IP trong whitelist.</p>'; return; }
+const KIND_NAME = { frps: 'FRPS', frpc: 'FRPC', 'frps+frpc': 'FRPS+FRPC' };
+
+/** Dòng trạng thái cập nhật IP gốc (st truyền vào sau khi bấm Cập nhật). */
+async function drawAutoWhitelist(mount, F, st) {
+  try { st = st || await API.firewallAutoWhitelist(); }
+  catch (err) { mount.textContent = 'Không đọc được trạng thái IP gốc: ' + err.message; return; }
+  const head = st.enabled
+    ? '<b class="text-emerald-400">Tự cập nhật: BẬT</b> <span class="text-zinc-500">(mỗi 5 phút)</span>'
+    : '<b class="text-zinc-300">Tự cập nhật: TẮT</b> <span class="text-zinc-500">(bật trong Cài đặt hệ thống; vẫn bấm Cập nhật IP gốc được)</span>';
+  if (!st.lastRunAt) { mount.innerHTML = `${head}<div class="mt-1 text-zinc-500">Chưa cập nhật lần nào (tự chạy 15 giây sau khi khởi động).</div>`; return; }
+  const r = st.result || { added: [], removed: [] };
+  const errs = (st.errors || []).map((e) => `${F.escapeHtml(e.instance)}: ${F.escapeHtml(e.error)}`).join(' · ');
+  mount.innerHTML = `${head}
+    <div class="mt-1">Lần cuối ${F.timeAgo(st.lastRunAt)} · thấy <b class="text-zinc-200">${(st.targets || []).length}</b> IP thật`
+    + (r.added.length ? ` · thêm <span class="font-mono text-emerald-400">${r.added.map(F.escapeHtml).join(', ')}</span>` : '')
+    + (r.removed.length ? ` · gỡ <span class="font-mono text-amber-400">${r.removed.map(F.escapeHtml).join(', ')}</span>` : '') + '</div>'
+    + (r.removalSkipped ? '<div class="mt-1 text-amber-400">Có Provider không truy cập được → lần này không gỡ IP nào (an toàn).</div>' : '')
+    + (errs ? `<div class="mt-1 text-red-400">Lỗi: ${errs}</div>` : '');
+}
+
+/** Bảng IP gốc — chỉ đọc, KHÔNG có nút sửa/xóa. */
+function drawOrigin(mount, F, list) {
+  if (!list.length) { mount.innerHTML = '<p class="text-sm text-zinc-500">Chưa có IP gốc nào (chưa cập nhật, hoặc chưa có Provider/Node nào trả về IPv4 công khai).</p>'; return; }
+  const rows = list.map((w) => `<tr class="border-b border-zinc-800/60">
+    <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">${F.escapeHtml(w.input)}</td>
+    <td class="px-3 py-2"><span class="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">${F.escapeHtml(KIND_NAME[w.autoKind] || w.autoKind || '?')}</span></td>
+    <td class="px-3 py-2 text-xs text-zinc-400">${F.escapeHtml(w.reason || '—')}</td>
+    <td class="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap">${F.timeAgo(w.lastSeenAt)}</td>
+    <td class="px-3 py-2">${F.timeline(w.addedAt, null)}</td>
+    <td class="px-3 py-2 text-right text-zinc-600" title="IP gốc tự động — không sửa/xóa được">🔒</td>
+  </tr>`).join('');
+  mount.innerHTML = `<div class="overflow-x-auto"><table class="w-full text-sm">
+    <thead class="text-xs text-zinc-500"><tr><th class="px-3 py-1.5 text-left">IP</th><th class="px-3 py-1.5 text-left">Loại</th><th class="px-3 py-1.5 text-left">Nguồn</th><th class="px-3 py-1.5 text-left">Thấy lần cuối</th><th class="px-3 py-1.5 text-left">Timeline</th><th></th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+/** Kết quả Sync Firewall gần nhất (từng FRPS). */
+async function drawFrpsSync(mount, F, st) {
+  try { st = st || await API.firewallFrpsSyncStatus(); }
+  catch (err) { mount.textContent = 'Không đọc được trạng thái Sync: ' + err.message; return; }
+  const { last } = st;
+  const head = st.auto
+    ? '<div class="text-xs mb-1"><b class="text-emerald-400">Tự Sync: BẬT</b> <span class="text-zinc-500">(mỗi 5 phút + 5 giây sau khi whitelist đổi)</span></div>'
+    : '<div class="text-xs mb-1"><b class="text-zinc-300">Tự Sync: TẮT</b> <span class="text-zinc-500">(chỉ Sync khi bấm nút — bật trong Cài đặt hệ thống)</span></div>';
+  if (!last) { mount.innerHTML = head + '<p class="text-sm text-zinc-500">Chưa Sync lần nào kể từ khi panel khởi động' + (st.auto ? ' (lượt tự động đầu chạy 15 giây sau khi khởi động).' : '.') + '</p>'; return; }
+  const ST = {
+    synced: ['bg-emerald-500/15 text-emerald-400', 'đã cập nhật'], unchanged: ['bg-zinc-700/40 text-zinc-300', 'đã khớp'],
+    unsupported: ['bg-zinc-700/40 text-zinc-500', 'không hỗ trợ'],
+    forbidden: ['bg-amber-500/15 text-amber-400', 'không có quyền'], error: ['bg-red-500/15 text-red-400', 'lỗi'],
+  };
+  const ips = (a) => (a && a.length ? `<span class="font-mono">${a.map(F.escapeHtml).join(', ')}</span>` : '—');
+  const rows = last.results.map((r) => {
+    const [cls, label] = ST[r.status] || ST.error;
+    return `<tr class="border-b border-zinc-800/60">
+      <td class="px-3 py-2 text-xs">${F.escapeHtml(r.name)}</td>
+      <td class="px-3 py-2"><span class="rounded px-1.5 py-0.5 text-[10px] font-semibold ${cls}">${label}</span>${r.error ? `<div class="mt-0.5 text-[11px] text-red-400">${F.escapeHtml(r.error)}</div>` : ''}</td>
+      <td class="px-3 py-2 text-xs text-zinc-300">${r.managed ?? '—'}</td>
+      <td class="px-3 py-2 text-xs text-emerald-400">${ips(r.added)}</td>
+      <td class="px-3 py-2 text-xs text-amber-400">${ips(r.removed)}</td>
+      <td class="px-3 py-2 text-xs">${r.firewallEnabled === undefined ? '—' : r.firewallEnabled ? '<span class="text-emerald-400">bật</span>' : '<span class="text-amber-400" title="Rule đã ghi nhưng chỉ có hiệu lực khi bật firewall trên frps">tắt</span>'}</td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="6" class="px-3 py-4 text-center text-sm text-zinc-500">Không có FRPS nào đang bật.</td></tr>`;
+  mount.innerHTML = head + `<div class="text-xs text-zinc-400 mb-1">Lần cuối ${F.timeAgo(last.at)} (${last.reason === 'manual' ? 'bấm tay' : 'tự động'}) · ${last.total} IP whitelist</div>
+    <div class="overflow-x-auto"><table class="w-full text-sm">
+    <thead class="text-xs text-zinc-500"><tr><th class="px-3 py-1.5 text-left">FRPS</th><th class="px-3 py-1.5 text-left">Trạng thái</th><th class="px-3 py-1.5 text-left">Rule FRPControl</th><th class="px-3 py-1.5 text-left">Thêm</th><th class="px-3 py-1.5 text-left">Gỡ</th><th class="px-3 py-1.5 text-left">Firewall frps</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+/** Bảng whitelist THÊM TAY (sửa/xóa được). */
+function drawWhitelist(mount, F, whitelist) {
+  if (!whitelist.length) { mount.innerHTML = '<p class="text-sm text-zinc-500">Chưa có IP thêm tay trong whitelist.</p>'; return; }
   const rows = whitelist.map((w) => `<tr class="border-b border-zinc-800/60 hover:bg-zinc-800/30">
     <td class="px-3 py-2 font-mono text-xs">${F.escapeHtml(w.input)}</td>
     <td class="px-3 py-2 text-xs text-zinc-400">${F.escapeHtml(w.reason || '—')}</td>

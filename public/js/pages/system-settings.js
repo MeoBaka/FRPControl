@@ -113,6 +113,8 @@ Pages['system/settings'] = {
               <label class="block text-xs text-zinc-400 mb-1">Giờ tự cập nhật (hàng ngày)</label>
               <input name="firewallUpdateTime" type="time" value="${F.escapeHtml(settings.firewallUpdateTime || '00:00')}" ${canUpdate ? '' : 'disabled'} class="w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none" />
               <div class="mt-2">${checkbox('Bật tự cập nhật hàng ngày', 'firewallAutoUpdate', settings.firewallAutoUpdate, 'Tự tải lại nguồn + build lại nhị phân vào giờ trên (khi firewall hoặc API bật). Theo giờ máy chủ.')}</div>
+              <div class="mt-2">${checkbox('Tự whitelist IP thật của FRPS/FRPC', 'firewallAutoWhitelist', settings.firewallAutoWhitelist !== false, 'Mỗi 5 phút gom IPv4 công khai thật của các Provider (frps) và Node (frpc) đang quản lý rồi đưa vào whitelist; IP đổi thì tự cập nhật, IP cũ không còn thấy sau 1 giờ thì tự gỡ. Tránh firewall chặn oan chính hệ thống của bạn. Không đụng mục thêm tay.')}</div>
+              <div class="mt-2">${checkbox('Tự Sync Firewall sang FRPS', 'firewallAutoSyncFrps', settings.firewallAutoSyncFrps !== false, 'Tự đẩy toàn bộ whitelist (IP thêm tay + IP gốc) thành rule allow ở đầu firewall của mọi FRPS (FRPCustom): mỗi 5 phút và 5 giây sau khi whitelist đổi. Rule khác của frps giữ nguyên. Tắt = chỉ Sync khi bấm nút ở System → Firewall.')}</div>
             </div>
           </div>
           <div class="sm:col-span-2">
@@ -194,6 +196,8 @@ Pages['system/settings'] = {
         firewallApiEnabled: f.firewallApiEnabled.checked,
         firewallMode: f.firewallMode.value,
         firewallAutoUpdate: f.firewallAutoUpdate.checked,
+        firewallAutoWhitelist: f.firewallAutoWhitelist.checked,
+        firewallAutoSyncFrps: f.firewallAutoSyncFrps.checked,
         firewallUpdateTime: f.firewallUpdateTime.value,
         firewallSources: f.firewallSources.value.split(/[\r\n]+/).map((u) => u.trim()).filter(Boolean),
         cacheWarm: f.cacheWarm.checked,

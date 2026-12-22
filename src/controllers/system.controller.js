@@ -11,6 +11,7 @@ import * as ssl from '../services/ssl.service.js';
 import * as certs from '../services/cert.service.js';
 import * as blacklist from '../services/blacklist.service.js';
 import { cacheStats, applyWarmSettings } from '../services/cache.service.js';
+import * as frpsSync from '../services/frpsFirewallSync.service.js';
 
 // ---------------- Users ----------------
 export async function listUsers(req, res, next) {
@@ -246,6 +247,7 @@ export async function updateSettings(req, res, next) {
     blacklist.ensureData(); // vừa bật firewall/API mà chưa có blacklist -> tải nền ngay
     blacklist.rescheduleAutoUpdate(); // giờ tự cập nhật mới có hiệu lực ngay (không cần restart)
     applyWarmSettings(); // bật/tắt/đổi chu kỳ giữ ấm có hiệu lực ngay
+    if (nextS.firewallAutoSyncFrps !== false && prev.firewallAutoSyncFrps === false) frpsSync.scheduleResync('setting-on'); // vừa bật Tự Sync -> Sync ngay
 
     if (listenerChanged) {
       // Chuyển listener SAU khi đã trả response (đã checkListen nên gần như chắc chắn thành công).

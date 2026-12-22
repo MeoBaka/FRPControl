@@ -3,6 +3,7 @@ import { config } from './src/config.js';
 import { bootstrap } from './src/services/bootstrap.js';
 import { startServer, getListenInfo, startRenewScheduler } from './src/runtime.js';
 import { startScheduler as startFirewallScheduler } from './src/services/blacklist.service.js';
+import { startAutoWhitelist } from './src/services/autoWhitelist.service.js';
 import { initCache, closeCache } from './src/services/cache.service.js';
 import { versionLabel } from './src/services/version.service.js';
 
@@ -14,6 +15,7 @@ const app = createApp();
 await startServer(app);
 startRenewScheduler();
 startFirewallScheduler();
+startAutoWhitelist(); // whitelist IPv4 thật của FRPS/FRPC, tự cập nhật khi IP đổi
 const info = getListenInfo();
 const scheme = info.ssl ? 'https' : 'http';
 const hostShown = info.host || 'localhost';

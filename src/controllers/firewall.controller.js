@@ -1,6 +1,8 @@
 import * as bl from '../services/blacklist.service.js';
 import * as keys from '../services/firewallKeys.service.js';
 import { getSettings } from '../services/settings.service.js';
+import * as autoWl from '../services/autoWhitelist.service.js';
+import * as frpsSync from '../services/frpsFirewallSync.service.js';
 
 const MAX_BATCH = 10000;
 
@@ -107,6 +109,24 @@ export function removeBlock(req, res) {
 }
 
 // ---------------- Whitelist (cho phép đi qua dù bị chặn) ----------------
+/** Trạng thái auto-whitelist IP thật của FRPS/FRPC. */
+export function autoWhitelistStatus(req, res) { res.json(autoWl.getStatus()); }
+/** Cập nhật IP gốc ngay (nút "Cập nhật IP gốc"). */
+export async function autoWhitelistSync(req, res) {
+  const st = await autoWl.syncNow('manual');
+  const r = st.result || { added: [], removed: [] };
+  req._auditDetail = `cập nhật IP gốc FRPS/FRPC: +${r.added.length} -${r.removed.length}`;
+  res.json(autoWl.getStatus());
+}
+/** Kết quả Sync Firewall gần nhất. */
+export function frpsSyncStatus(req, res) { res.json(frpsSync.getStatus()); }
+/** Sync Firewall: đẩy whitelist thành rule allow lên mọi frps (người bấm phải có quyền sửa từng Provider). */
+export async function frpsSyncRun(req, res) {
+  const run = await frpsSync.syncAll({ auth: req.auth, reason: 'manual' });
+  const ok = run.results.filter((r) => r.status === 'synced' || r.status === 'unchanged').map((r) => r.name);
+  req._auditDetail = `Sync Firewall ${run.total} IP whitelist -> frps: ${ok.join(', ') || 'không frps nào'}`;
+  res.json({ auto: frpsSync.autoEnabled(), last: run });
+}
 export function listWhitelist(req, res) { res.json({ whitelist: bl.listWhitelist() }); }
 export function addWhitelist(req, res) {
   const ip = String(req.body?.ip || '').trim();
@@ -114,6 +134,7 @@ export function addWhitelist(req, res) {
   try {
     const rec = bl.addWhitelist(ip, { reason: req.body?.reason, by: req.auth?.user?.username || 'admin' });
     req._auditDetail = `whitelist IP "${ip}"${rec.reason ? ` (${rec.reason})` : ''}`;
+    frpsSync.scheduleResync(); // frps đã từng Sync Firewall -> cập nhật rule allow
     return res.status(201).json({ whitelisted: rec });
   } catch (err) {
     return res.status(err.status || 400).json({ error: err.message });
@@ -122,8 +143,12 @@ export function addWhitelist(req, res) {
 export function removeWhitelist(req, res) {
   const ip = String(req.query.ip || req.body?.ip || '').trim();
   if (!ip) return res.status(400).json({ error: 'Thiếu ip.' });
-  if (!bl.removeWhitelist(ip)) return res.status(404).json({ error: 'Không có IP này trong whitelist.' });
+  let removed;
+  try { removed = bl.removeWhitelist(ip); } // IP gốc tự động -> 403
+  catch (err) { return res.status(err.status || 400).json({ error: err.message }); }
+  if (!removed) return res.status(404).json({ error: 'Không có IP này trong whitelist.' });
   req._auditDetail = `bỏ whitelist IP "${ip}"`;
+  frpsSync.scheduleResync();
   res.json({ removed: true });
 }
 
@@ -141,6 +166,9 @@ export function apiKeyAuth(req, res, next) {
   const rec = keys.verifyKey(raw);
   if (!rec) return res.status(401).json({ error: 'API key không hợp lệ hoặc thiếu.' });
   req.fwKey = rec;
+  // IP thật của frps gọi tra cứu -> auto-whitelist. Dùng địa chỉ socket, KHÔNG dùng X-Forwarded-For
+  // (header giả được -> người có key chỉ-tra-cứu sẽ whitelist được IP tùy ý).
+  autoWl.noteFirewallApiCaller(req.socket?.remoteAddress, rec.name);
   next();
 }
 

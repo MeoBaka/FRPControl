@@ -162,11 +162,12 @@ Pages['providers/firewall'] = {
     const rulesHeadHtml = () => (isNew
       ? '<th class="px-3 py-1.5 text-left">Port</th>' + (hasAA ? '<th class="px-3 py-1.5 text-left">Tin cậy</th>' : '')
       : '<th class="px-3 py-1.5 text-left">Proxy</th><th class="px-3 py-1.5 text-left">User</th>');
+    const fcwl = (r) => typeof r.id === 'string' && r.id.startsWith('fcwl-'); // rule allow do Sync Firewall tạo
     const rulesBodyHtml = () => {
       if (!snap.rules.length) return `<tr><td colspan="${5 + matchCols}" class="px-3 py-6 text-center text-zinc-500 text-sm">Chưa có luật — chỉ áp provider + default policy.</td></tr>`;
       return snap.rules.map((r, i) => `<tr class="border-b border-zinc-800/60">
         <td class="px-3 py-2"><span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded ${r.action === 'allow' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-red-500/15 text-red-400'}">${esc(r.action)}</span></td>
-        <td class="px-3 py-2 font-mono text-xs">${esc(r.cidr || 'any')}</td>
+        <td class="px-3 py-2 font-mono text-xs">${esc(r.cidr || 'any')}${fcwl(r) ? ' <span class="ml-1 rounded bg-sky-500/15 px-1.5 py-0.5 font-sans text-[10px] text-sky-300" title="Rule do FRPControl quản lý (System → Firewall → Sync Firewall). Sửa whitelist ở đó; sửa tay ở đây sẽ bị ghi đè.">FRPControl</span>' : ''}</td>
         ${isNew
           ? `<td class="px-3 py-2 font-mono text-xs">${esc(r.port || 'all')}</td>`
           : `<td class="px-3 py-2 text-xs">${esc(r.proxy || 'any')}</td><td class="px-3 py-2 text-xs">${esc(r.user || 'any')}</td>`}
@@ -174,7 +175,7 @@ Pages['providers/firewall'] = {
         <td class="px-3 py-2 text-xs">${expiryText(r.expiresAt)}</td>
         <td class="px-3 py-2 text-xs text-zinc-400">${esc(r.note || '')}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">
-          ${canUpdate ? `${UI.btn('Lên', { size: 'sm', attrs: `data-up="${i}" ${i === 0 ? 'disabled' : ''}` })} ${UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${i}"` })} ${UI.btn('Xóa', { size: 'sm', variant: 'danger', attrs: `data-del="${i}"` })}` : ''}
+          ${canUpdate ? `${UI.btn('Lên', { size: 'sm', attrs: `data-up="${i}" ${i === 0 ? 'disabled' : ''}` })} ${UI.btn('Sửa', { size: 'sm', attrs: `data-edit="${i}" ${fcwl(r) ? 'disabled title="Rule do FRPControl quản lý — sửa whitelist ở System → Firewall"' : ''}` })} ${UI.btn('Xóa', { size: 'sm', variant: 'danger', attrs: `data-del="${i}"` })}` : ''}
         </td></tr>`).join('');
     };
     const drawRules = () => { body.querySelector('#fw-rules-body').innerHTML = rulesBodyHtml(); };
